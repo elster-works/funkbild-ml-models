@@ -1,4 +1,4 @@
-"""Shared dataset and model-bundle contracts matching machine-learning/SPEC.md."""
+"""Shared dataset and model-bundle contracts matching SPEC.md."""
 
 from __future__ import annotations
 

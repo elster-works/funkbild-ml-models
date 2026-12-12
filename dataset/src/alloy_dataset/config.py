@@ -28,7 +28,7 @@ class PipelineConfig:
     max_per_author_train: int = 6
     max_per_author_ood: int = 3
     max_store_screenshots: int = 20
-    # Image hygiene thresholds (must satisfy machine-learning/SPEC.md Section 2)
+    # Image hygiene thresholds (must satisfy SPEC.md Section 2)
     min_pre_width: int = 320
     min_pre_height: int = 180
     min_post_short_side: int = 160
@@ -51,12 +51,12 @@ class PipelineConfig:
     request_timeout_s: float = 20.0
     max_retries: int = 4
     user_agent: str = (
-        "Mozilla/5.0 (X11; Linux x86_64) AlloyDatasetCollector/0.1 (https://github.com/alloy-app/alloy)"
+        "Mozilla/5.0 (X11; Linux x86_64) AlloyDatasetCollector/0.1 (https://github.com/zekurio/alloy-ml-models)"
     )
 
     @classmethod
     def default(cls, repo_root: Path | None = None) -> PipelineConfig:
-        root = repo_root or Path(__file__).resolve().parents[4]
+        root = repo_root or Path(__file__).resolve().parents[3]
         return cls(
             repo_root=root,
             dataset_dir=root / "data" / "ml" / "dataset",

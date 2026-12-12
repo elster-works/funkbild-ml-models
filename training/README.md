@@ -11,7 +11,7 @@ This project uses `uv` with Python 3.12 (`.python-version`). Locally, `pyproject
 On NixOS:
 
 ```bash
-cd machine-learning/training
+cd training
 nix run nixpkgs#uv -- sync
 nix run nixpkgs#uv -- run pytest
 ```
@@ -29,9 +29,9 @@ Train, calibrate, evaluate, and export in one command:
 
 ```bash
 nix run nixpkgs#uv -- run python -m alloy_train.train \
-  --data-dir ../../data/ml/dataset \
-  --output-dir ../../data/ml/artifacts/local-run \
-  --export-dir ../../data/ml/model-cache/game-classification/alloy-game-v1 \
+  --data-dir ../data/ml/dataset \
+  --output-dir ../data/ml/artifacts/local-run \
+  --export-dir ../data/ml/model-cache/game-classification/alloy-game-v1 \
   --backbone convnext_small.fb_in22k_ft_in1k \
   --epochs 20
 ```
@@ -40,29 +40,29 @@ Run calibration/evaluation or ONNX export separately on an existing checkpoint:
 
 ```bash
 nix run nixpkgs#uv -- run python -m alloy_train.evaluate \
-  --checkpoint ../../data/ml/artifacts/local-run/best.pt \
-  --data-dir ../../data/ml/dataset \
-  --output-dir ../../data/ml/artifacts/local-run
+  --checkpoint ../data/ml/artifacts/local-run/best.pt \
+  --data-dir ../data/ml/dataset \
+  --output-dir ../data/ml/artifacts/local-run
 
 nix run nixpkgs#uv -- run python -m alloy_train.export_onnx \
-  --checkpoint ../../data/ml/artifacts/local-run/best.pt \
-  --data-dir ../../data/ml/dataset \
-  --evaluation-report ../../data/ml/artifacts/local-run/evaluation_report.json \
-  --export-dir ../../data/ml/model-cache/game-classification/alloy-game-v1
+  --checkpoint ../data/ml/artifacts/local-run/best.pt \
+  --data-dir ../data/ml/dataset \
+  --evaluation-report ../data/ml/artifacts/local-run/evaluation_report.json \
+  --export-dir ../data/ml/model-cache/game-classification/alloy-game-v1
 ```
 
 ## Google Colab GPU runner
 
-`alloy_train.colab_runner` provisions a named Colab GPU session (with automatic GPU fallback on quota/400 errors), uploads `data/ml/dataset_bundle.tar` and a clean source tarball of `machine-learning/training/`, installs extra packages on top of Colab's CUDA PyTorch, streams training/export logs live, downloads the model bundle and evaluation reports, and stops the session in a `finally` block so GPU compute units are not leaked.
+`alloy_train.colab_runner` provisions a named Colab GPU session (with automatic GPU fallback on quota/400 errors), uploads `data/ml/dataset_bundle.tar` and a clean source tarball of `training/`, installs extra packages on top of Colab's CUDA PyTorch, streams training/export logs live, downloads the model bundle and evaluation reports, and stops the session in a `finally` block so GPU compute units are not leaked.
 
 ```bash
 nix run nixpkgs#uv -- run python -m alloy_train.colab_runner \
   --colab-cmd "nix run nixpkgs#uv -- tool run --from google-colab-cli --with keyrings.alt colab" \
   --gpu A100 \
   --fallback-gpus L4,T4 \
-  --dataset-bundle ../../data/ml/dataset_bundle.tar \
-  --local-export-dir ../../data/ml/model-cache/game-classification/alloy-game-v1 \
-  --local-artifacts-dir ../../data/ml/artifacts \
+  --dataset-bundle ../data/ml/dataset_bundle.tar \
+  --local-export-dir ../data/ml/model-cache/game-classification/alloy-game-v1 \
+  --local-artifacts-dir ../data/ml/artifacts \
   --epochs 20
 ```
 

@@ -53,13 +53,13 @@ AUTH_ERROR_MARKERS: tuple[str, ...] = (
 
 
 def default_training_dir() -> Path:
-    # src/alloy_train/colab_runner.py -> machine-learning/training
+    # src/alloy_train/colab_runner.py -> training
     return Path(__file__).resolve().parents[2]
 
 
 def default_repo_root() -> Path:
-    # machine-learning/training -> repo root
-    return default_training_dir().parents[1]
+    # training -> repo root
+    return default_training_dir().parent
 
 
 def build_colab_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -105,7 +105,7 @@ def parse_gpu_fallback_chain(primary_gpu: str, fallback_gpus: str) -> list[str]:
 
 
 def package_training_code(training_dir: str | Path, dest_tar_gz: str | Path) -> Path:
-    """Create a clean, compact tarball of machine-learning/training/ excluding venvs and caches."""
+    """Create a clean, compact tarball of training/ excluding venvs and caches."""
     root = Path(training_dir).resolve()
     src_dir = root / "src"
     pyproject = root / "pyproject.toml"
@@ -832,7 +832,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--training-dir",
         default=str(default_training_dir()),
-        help="Local path to machine-learning/training/.",
+        help="Local path to training/.",
     )
     parser.add_argument(
         "--model-name",

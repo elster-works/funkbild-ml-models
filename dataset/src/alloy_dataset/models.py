@@ -1,4 +1,4 @@
-"""Data models matching machine-learning/SPEC.md Section 2."""
+"""Data models matching SPEC.md Section 2."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # Alloy gameplay screenshot dataset
 
-Scrapes, filters, deduplicates, splits, and packages gameplay screenshots for Alloy's upload-time game classifier (`machine-learning/SPEC.md`, Sections 1 and 2).
+Scrapes, filters, deduplicates, splits, and packages gameplay screenshots for Alloy's upload-time game classifier ([dataset specification](../SPEC.md)).
 
 ## What this package builds
 
@@ -40,7 +40,7 @@ League of Legends, Fortnite, and Genshin Impact were probed across Wikimedia Com
 On NixOS (`uv` via nixpkgs):
 
 ```bash
-cd machine-learning/dataset
+cd dataset
 
 # Install environment and run unit tests
 nix run nixpkgs#uv -- sync
