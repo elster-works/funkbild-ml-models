@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from dataclasses import dataclass
 
 from alloy_dataset.config import (
@@ -25,24 +24,9 @@ STEAM_APPDETAILS_URL = "https://store.steampowered.com/api/appdetails"
 
 @dataclass
 class SteamAppInfo:
-    appid: int
     name: str
     app_type: str
     store_screenshots: list[str]
-    charts_rank: int | None = None
-    peak_in_game: int | None = None
-
-
-def slugify_game_name(name: str) -> str:
-    """Convert a game title to a lowercase ASCII [a-z0-9-]+ slug."""
-    cleaned = name.replace("™", "").replace("®", "").replace("'", "").replace("’", "")
-    slug = re.sub(r"[^a-z0-9]+", "-", cleaned.lower()).strip("-")
-    return re.sub(r"-{2,}", "-", slug)
-
-
-def clean_canonical_name(name: str) -> str:
-    """Strip Steam trademark glyphs while preserving canonical casing."""
-    return re.sub(r"\s+", " ", name.replace("™", "").replace("®", "")).strip()
 
 
 def is_denylisted_steam_app(appid: int, name: str | None = None, app_type: str | None = None) -> str | None:
@@ -92,13 +76,11 @@ async def fetch_steam_appdetails(http: PoliteHttpClient, appid: int) -> SteamApp
     app_type = str(payload.get("type", "")).strip()
     screenshots: list[str] = []
     for ss in payload.get("screenshots", []) or []:
-        # Prefer path_thumbnail (600x338) when present for speed, else path_full.
-        # Wait: 600x338 is >= 320x180 and scales cleanly to 512x288!
+        # The 600x338 thumbnail is large enough for the 512px dataset.
         url = ss.get("path_thumbnail") or ss.get("path_full")
         if isinstance(url, str) and url.startswith("http"):
             screenshots.append(url)
     return SteamAppInfo(
-        appid=appid,
         name=raw_name,
         app_type=app_type,
         store_screenshots=screenshots,
@@ -109,7 +91,7 @@ async def resolve_candidate_catalog(
     http: PoliteHttpClient,
     cfg: PipelineConfig,
 ) -> tuple[list[GameSpec], list[GameSpec], dict[int, SteamAppInfo], list[dict[str, object]]]:
-    """Validate curated Steam & non-Steam train/OOD games and merge live Steam Charts metadata.
+    """Validate curated games and report excluded Steam Charts entries.
 
     Returns (train_specs, ood_specs, steam_info_by_appid, excluded_log).
     """
@@ -178,8 +160,6 @@ async def resolve_candidate_catalog(
                         }
                     )
                     continue
-                if spec.steam_appid in charts:
-                    info.charts_rank, info.peak_in_game = charts[spec.steam_appid]
                 steam_info[spec.steam_appid] = info
             else:
                 logger.info(
@@ -187,16 +167,6 @@ async def resolve_candidate_catalog(
                     spec.name,
                     spec.steam_appid,
                 )
-                info = SteamAppInfo(
-                    appid=spec.steam_appid,
-                    name=spec.name,
-                    app_type="game",
-                    store_screenshots=[],
-                )
-                if spec.steam_appid in charts:
-                    info.charts_rank, info.peak_in_game = charts[spec.steam_appid]
-                steam_info[spec.steam_appid] = info
-
             seen_slugs.add(spec.slug)
             seen_appids.add(spec.steam_appid)
             validated.append(spec)

@@ -17,17 +17,6 @@ HeadType = Literal["cosine", "linear"]
 
 DEFAULT_BACKBONE = "convnext_small.fb_in22k_ft_in1k"
 
-SUPPORTED_BACKBONES: tuple[str, ...] = (
-    "convnext_small.fb_in22k_ft_in1k",
-    "convnext_tiny.fb_in22k_ft_in1k",
-    "convnext_base.fb_in22k_ft_in1k",
-    "eva02_tiny_patch14_224.mim_in22k",
-    "eva02_tiny_patch14_336.mim_in22k_ft_in1k",
-    "vit_small_patch14_dinov2.lvd142m",
-    "vit_base_patch16_siglip_224",
-    "resnet18",
-)
-
 # Compatibility aliases for common tag spellings that differ slightly in timm's registry.
 BACKBONE_ALIASES: dict[str, str] = {
     "eva02_tiny_patch14_224.mim_in22k_ft_in1k": "eva02_tiny_patch14_224.mim_in22k",

@@ -191,6 +191,14 @@ async def run_dataset_pipeline(
             cfg.min_per_class,
             cfg.target_per_ood,
         )
+
+        def exclude(spec: GameSpec, reason: str) -> None:
+            kind = "OOD game" if spec.is_ood else "training class"
+            logger.warning("Dropping %s '%s': %s", kind, spec.slug, reason)
+            excluded_candidates.append(
+                {"slug": spec.slug, "name": spec.name, "steam_appid": spec.steam_appid, "reason": reason}
+            )
+
         train_bar = tqdm(train_specs, desc="Training classes", unit="game")
         for idx_g, spec in enumerate(train_bar, start=1):
             train_bar.set_postfix_str(spec.slug)
@@ -211,28 +219,12 @@ async def run_dataset_pipeline(
                     f"Only {len(imgs)} clean deduplicated gameplay images collected "
                     f"(minimum required: {cfg.min_per_class})"
                 )
-                logger.warning("Dropping training class '%s': %s", spec.slug, reason)
-                excluded_candidates.append(
-                    {
-                        "slug": spec.slug,
-                        "name": spec.name,
-                        "steam_appid": spec.steam_appid,
-                        "reason": reason,
-                    }
-                )
+                exclude(spec, reason)
                 continue
             unique_groups = {x.group_id for x in imgs}
             if len(unique_groups) < 3:
                 reason = f"Only {len(unique_groups)} distinct group_ids (need >= 3 for grouped split)"
-                logger.warning("Dropping training class '%s': %s", spec.slug, reason)
-                excluded_candidates.append(
-                    {
-                        "slug": spec.slug,
-                        "name": spec.name,
-                        "steam_appid": spec.steam_appid,
-                        "reason": reason,
-                    }
-                )
+                exclude(spec, reason)
                 continue
             kept_train[spec.slug] = (spec, imgs[: cfg.max_per_class])
 
@@ -257,15 +249,7 @@ async def run_dataset_pipeline(
                     f"Only {len(imgs)} clean deduplicated OOD images collected "
                     f"(minimum required: {cfg.min_per_ood})"
                 )
-                logger.warning("Dropping OOD game '%s': %s", spec.slug, reason)
-                excluded_candidates.append(
-                    {
-                        "slug": spec.slug,
-                        "name": spec.name,
-                        "steam_appid": spec.steam_appid,
-                        "reason": reason,
-                    }
-                )
+                exclude(spec, reason)
                 continue
             kept_ood[spec.slug] = (spec, imgs[: cfg.max_per_ood])
 
