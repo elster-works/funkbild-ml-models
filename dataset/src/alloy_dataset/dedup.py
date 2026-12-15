@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from alloy_dataset import config
 from alloy_dataset.models import ProcessedImage
 
 
@@ -40,7 +41,9 @@ class GlobalDeduplicator:
         self._hashes = new_arr
 
     def try_add(self, img: ProcessedImage) -> str | None:
-        """Register image if globally unique. Returns rejection reason or None if accepted."""
+        """Check new downloads, base images and resumed images against the same global filters."""
+        if img.id in config.NON_GAME_FRAME_IDS:
+            return "non_game_frame"
         if img.sha256 in self._seen_sha256 or img.id in self._seen_ids:
             return "duplicate_sha256"
 

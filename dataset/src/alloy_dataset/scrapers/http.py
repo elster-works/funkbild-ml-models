@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import time
 from typing import Any
 
 import httpx
@@ -23,6 +24,8 @@ class PoliteHttpClient:
         self._cfg = cfg
         self._html_sem = asyncio.Semaphore(cfg.html_concurrency)
         self._store_sem = asyncio.Semaphore(3)
+        self._twitch_sem = asyncio.Semaphore(1)
+        self._next_twitch_page = 0.0
         self._download_sem = asyncio.Semaphore(cfg.download_concurrency)
         self._client: httpx.AsyncClient | None = None
 
@@ -48,6 +51,8 @@ class PoliteHttpClient:
     def _sem_for_url(self, url: str, is_binary: bool) -> asyncio.Semaphore:
         if is_binary:
             return self._download_sem
+        if url.startswith("https://www.twitchmetrics.net/"):
+            return self._twitch_sem
         if "store.steampowered.com" in url:
             return self._store_sem
         return self._html_sem
@@ -67,7 +72,16 @@ class PoliteHttpClient:
         for attempt in range(self._cfg.max_retries + 1):
             try:
                 async with sem:
+                    if sem is self._twitch_sem:
+                        # Share the page budget across all concurrent game lookups.
+                        await asyncio.sleep(max(0.0, self._next_twitch_page - time.monotonic()))
+                        self._next_twitch_page = time.monotonic() + 1.5
                     resp = await self._client.get(url, headers=extra_headers)
+                    if sem is self._twitch_sem and resp.status_code == 429:
+                        seconds = resp.headers.get("Retry-After", "")
+                        self._next_twitch_page = time.monotonic() + max(
+                            60, int(seconds) if seconds.isdigit() else 0
+                        )
                 if resp.status_code in RETRYABLE_STATUSES:
                     retry_after = resp.headers.get("Retry-After")
                     if retry_after and retry_after.isdigit():

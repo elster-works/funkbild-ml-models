@@ -1,0 +1,14 @@
+Alloy Game Classifier v1 Tiny
+Copyright (c) 2026 Michael Schwieger
+
+This model adapts timm/convnext_tiny.in12k_ft_in1k, trained by Ross Wightman.
+https://huggingface.co/timm/convnext_tiny.in12k_ft_in1k/tree/aa096f03029c7f0ec052013f64c819b34f8ad790
+
+The original image classifier was replaced with a cosine head for 723 games.
+The backbone and head were fine-tuned on gameplay images. The exported ONNX
+model stores compressed weights and uses the accompanying calibration values.
+
+ConvNeXt implementation credits
+Copyright (c) Meta Platforms, Inc. and affiliates.
+Modifications for timm copyright 2022, Ross Wightman.
+https://github.com/huggingface/pytorch-image-models

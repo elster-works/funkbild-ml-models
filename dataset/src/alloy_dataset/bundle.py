@@ -46,7 +46,12 @@ def pack_dataset_bundle(dataset_dir: Path, bundle_path: Path) -> tuple[int, int]
     with tarfile.open(tmp_bundle, mode="w") as tf:
         for file_path in files_to_pack:
             arcname = file_path.relative_to(dataset_dir).as_posix()
-            tf.add(file_path, arcname=arcname, recursive=False)
+            # Only ship the dataset bytes. Host ownership and fractional mtimes
+            # otherwise add a PAX header per image and change the archive hash.
+            entry = tarfile.TarInfo(arcname)
+            entry.size = file_path.stat().st_size
+            with file_path.open("rb") as src:
+                tf.addfile(entry, src)
     tmp_bundle.replace(bundle_path)
 
     return len(files_to_pack), bundle_path.stat().st_size

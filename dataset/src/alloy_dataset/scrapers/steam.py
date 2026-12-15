@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 
 from bs4 import BeautifulSoup
 
-from alloy_dataset.catalog import SteamAppInfo
+from alloy_dataset.catalog import SteamAppInfo, fetch_steam_appdetails, is_denylisted_steam_app
 from alloy_dataset.config import PipelineConfig
 from alloy_dataset.models import GameSpec, RawCandidate
 from alloy_dataset.scrapers.http import PoliteHttpClient
@@ -128,18 +129,24 @@ async def collect_steam_candidates(
     """
     assert spec.steam_appid is not None
     appid = spec.steam_appid
+    if steam_info is None:
+        steam_info = await fetch_steam_appdetails(http, appid)
+    if steam_info is not None:
+        reason = is_denylisted_steam_app(appid, steam_info.name, steam_info.app_type)
+        if reason:
+            logger.warning("Skipping Steam source for %s: %s", spec.slug, reason)
+            return [], 0
 
-    if spec.is_ood:
-        # Target ~45 clean OOD images -> collect ~85 diverse candidates
-        desired_candidates = 90
-        max_per_author = cfg.max_per_author_ood
-        # Spread across recent, trending, and top-rated for realistic variety
-        filter_plan = [("mostrecent", 2), ("trend", 2), ("toprated", 1)]
-    else:
-        # Target ~235 clean training images -> collect ~350 diverse candidates to buffer dedup/hygiene
-        desired_candidates = 360
-        max_per_author = cfg.max_per_author_train
-        filter_plan = [("mostrecent", 6), ("trend", 5), ("toprated", 4)]
+    target = cfg.target_per_ood if spec.is_ood else cfg.target_per_class
+    max_per_author = cfg.max_per_author_ood if spec.is_ood else cfg.max_per_author_train
+    desired_candidates = math.ceil(target * 1.6)
+    # Each grid yields at most 30 images before deduplication and uploader caps.
+    pages = math.ceil(desired_candidates / 30)
+    filter_plan = [
+        ("mostrecent", math.ceil(pages * 0.60)),
+        ("trend", math.ceil(pages * 0.45)),
+        ("toprated", math.ceil(pages * 0.35)),
+    ]
 
     candidates: list[RawCandidate] = []
     seen_pub_ids: set[str] = set()

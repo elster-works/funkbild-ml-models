@@ -15,6 +15,7 @@ class CatalogClass(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9-]+$")
     name: str
     steam_appid: int | None
+    steamgriddb_id: int | None = Field(default=None, strict=True, ge=1, le=2**31 - 1)
     aliases: list[str] = Field(default_factory=list)
     source_counts: dict[str, int] = Field(default_factory=dict)
 
@@ -23,6 +24,7 @@ class CatalogOodGame(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9-]+$")
     name: str
     steam_appid: int | None
+    steamgriddb_id: int | None = Field(default=None, strict=True, ge=1, le=2**31 - 1)
     count: int = Field(ge=0)
 
 
@@ -56,6 +58,9 @@ class GameSpec:
     aliases: tuple[str, ...] = ()
     is_ood: bool = False
     non_steam_source: str | None = None
+    medal_slug: str | None = None
+    twitch_id: int | None = None
+    steamgriddb_id: int | None = None
 
 
 @dataclass

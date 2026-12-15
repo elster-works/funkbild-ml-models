@@ -1,56 +1,49 @@
-# Alloy gameplay screenshot dataset
+# Gameplay screenshots
 
-Scrapes, filters, deduplicates, splits, and packages gameplay screenshots for Alloy's upload-time game classifier ([dataset specification](../SPEC.md)).
+The [catalog](src/alloy_dataset/games.csv) lists the games to collect and a separate set of games to keep unknown. The final labels come from the games that pass the image and uploader checks. See [the data format](../SPEC.md) for the files written under `data/ml/`.
 
-## What this package builds
+## Build and verify
 
-Running the pipeline writes outputs under gitignored `data/ml/`:
+Run these commands from `dataset/` with Python 3.12. On NixOS you can use `nix run nixpkgs#uv --` in place of `uv`.
 
-- `data/ml/dataset/catalog.json` with contiguous class indices `0..N-1` and held-out OOD games
-- `data/ml/dataset/manifest.jsonl` containing every accepted image across `train`, `val`, `test`, and `ood`
-- `data/ml/dataset/splits/{train,val,test,ood}.jsonl`
-- `data/ml/dataset/stats.json` with split counts, per-class counts, rejection tallies, and excluded candidates
-- `data/ml/dataset/images/<slug>/<id>.jpg` and `data/ml/dataset/ood_images/<slug>/<id>.jpg`
-- `data/ml/dataset_bundle.tar` archiving `data/ml/dataset/` relative to its root for Colab upload
-
-## Data sources and filtering
-
-**Steam training and OOD games.** The catalog fetches live top-played titles from Steam's `ISteamChartsService/GetMostPlayedGames/v1/`, merges them with 70 curated PC clip staples and 15 disjoint OOD games, and validates each Steam AppID through `store.steampowered.com/api/appdetails` (`type == "game"`). An explicit denylist excludes utilities and non-games such as Wallpaper Engine (`431960`), Lossless Scaling, Soundpad, Aimlabs, Blender, Aseprite, Crosshair X, VR tools, dedicated servers, idle clickers, and duplicate game editions (for example GTA V Enhanced `3240220` alongside Legacy `271590`).
-
-Gameplay images come from Steam Community `homecontent` screenshot grids (`mostrecent`, `trend`, and `toprated` at `imw=640`, `letterbox=false`) supplemented with official Steam Store gameplay screenshots. Each card's Steam account ID (`data-miniprofile`) becomes `group_id`, capped at 6 images per uploader for training classes and 3 per uploader for OOD games.
-
-**Non-Steam PC staples.** Only un-gated, non-CAPTCHA public APIs are used:
-
-- `minecraft`: `minecraft.wiki` MediaWiki API (`Category:Screenshots with GUI`, `Category:Biome screenshots`, `Category:Screenshots`) plus Modrinth modpack/shader galleries.
-- `valorant`: `keremberke/valorant-object-detection` via HuggingFace `datasets-server` (un-annotated full-HUD frames across multiple maps, restored from `416x416` to native 16:9 `512x288`).
-- `world-of-warcraft`: `warcraft.wiki.gg` MediaWiki API (`Category:Zone screenshots`).
-
-League of Legends, Fortnite, and Genshin Impact were probed across Wikimedia Commons, public game wikis, HuggingFace, and Reddit JSON. None exposed an un-gated API with at least 120 clean full-frame gameplay screenshots (Reddit returned HTTP 403, gated wikis returned HTTP 401, and open LoL screenshot categories consisted largely of cropped tooltips or multi-panel skin collages), so they are excluded and recorded in `stats.json`.
-
-## Hygiene, deduplication, and splitting
-
-1. Decode with Pillow, apply EXIF orientation, and convert to RGB.
-2. Reject corrupt files, pre-resize dimensions below `320x180`, aspect ratios outside `[0.8, 3.2]`, and blank/black frames (pixel std dev `< 12.0` or non-black pixel ratio `< 0.15`).
-3. Resize longest side to at most `512 px` with LANCZOS, enforce post-resize shortest side `>= 160 px`, and save RGB JPEG at quality 90.
-4. Compute exact SHA-256 and 64-bit DCT `phash` from the saved JPEG bytes and deduplicate globally across all classes and OOD games (exact SHA-256 match or `phash` Hamming distance `<= 6`).
-5. Drop any training class below 120 images (or OOD game below 35) and split each surviving class 80/10/10 into `train`/`val`/`test` grouped by `group_id` so bursts from one uploader never cross splits.
-
-## Usage
-
-On NixOS (`uv` via nixpkgs):
-
-```bash
-cd dataset
-
-# Install environment and run unit tests
-nix run nixpkgs#uv -- sync
-nix run nixpkgs#uv -- run pytest
-
-# Run full scraping, deduplication, splitting, and tar bundling
-nix run nixpkgs#uv -- run alloy-build-dataset
-
-# Verify zero leakage, JPEG integrity, schema conformance, and tar bundle
-nix run nixpkgs#uv -- run python verify_dataset.py
+```sh
+uv run --locked alloy-build-dataset
+uv run --locked alloy-verify-dataset
 ```
 
-If `uv` is already on `PATH`, replace `nix run nixpkgs#uv --` with `uv`.
+The builder writes `../data/ml/dataset/` and `../data/ml/dataset_bundle.tar`. Rebuilding replaces both. Use `--dataset-dir` and `--bundle-path` together to keep another snapshot. The verifier checks labels, split assignments, uploader groups and near-duplicates. It also checks the archived images and split files against the verified dataset.
+
+### Extend a previous release
+
+To compare models on the same screenshots, keep the old dataset in a separate directory. For example, with the 73-game prototype dataset under `../data/ml/baseline/dataset/` run
+
+```sh
+uv run --locked alloy-build-dataset --base-dataset ../data/ml/baseline/dataset
+uv run --locked alloy-verify-dataset --base-dataset ../data/ml/baseline/dataset
+```
+
+The builder registers the original images before collecting new ones, preserves their splits and skips existing uploader groups within each game. A game moving from unknown to supported gets a fresh collection. Verification checks that every previously supported image kept its split and group, even when class indices changed.
+
+Add `--only-new-games` to the build command to freeze the existing samples and fetch just the games missing from the base dataset. By default, the builder also fills gaps in older games up to the sample target.
+
+If collection stops, repeat the build command with `--resume`. Each completed game has a checkpoint. The builder checks the catalog, settings, base manifest and saved image hashes before reusing progress.
+
+## Coverage and sources
+
+Each row in the catalog identifies one game. Use `train` for a classifier label or `ood` to reserve a game for unknown-game evaluation. Leave unused sources blank and separate aliases with `|`. Keep slugs and source IDs unique. Collection order decides which title keeps a near-duplicate.
+
+Use `steamgriddb_id` to link a title across stores. For Steam games, follow the [SteamGridDB redirect](https://www.steamgriddb.com/steam/730) for the AppID and check the title and edition on the resulting game page. For other platforms, verify the game page directly. Leave the field blank for uncertain matches and labels that combine distinct games. The collector reads these IDs offline.
+
+Alloy currently looks up games by title and alias. If SteamGridDB uses a different name, add it as an alias. Include the full spelling of multilingual names such as `Mahjong Soul (雀魂麻将)`. Alloy preserves non-Latin characters when matching titles.
+
+- The default catalog includes games from Steam, Battle.net, Riot, Epic, consoles and mobile. Add `--steam-top 100` to consider additional [Steam chart](https://store.steampowered.com/charts/mostplayed) entries. New entries need Store game metadata and must pass the utility, duplicate and reserved-title filters.
+- Steam Community supplies player screenshots. Steam Store screenshots only supplement training.
+- [TwitchMetrics](https://www.twitchmetrics.net/games/viewership) indexes public Twitch clip previews. The collector checks the numeric game ID on each card and groups by broadcaster ID. Category and title filters exclude general streams such as Just Chatting and utilities such as Wallpaper Engine, including from the unknown-game set. An individual clip can still be mislabeled by its uploader.
+- [Medal](https://medal.tv/) supplies previews from each game's trending and all-time galleries. The collector alternates between them and groups by a hash of the uploader name. Neither clip source requires storing videos.
+- Minecraft, Valorant and World of Warcraft also have [game-specific sources](src/alloy_dataset/scrapers/non_steam.py). Source labels can include menus, edited thumbnails and mislabeled clips. Author keys are specific to their source and may change with display names.
+
+The default targets are 560 images per supported title and 96 per unknown title. Steam Community, Twitch and Medal each contribute at most six frames per uploader per game, or three for unknown games. Games need at least 120 usable images and three distinct groups for training, or 35 images to serve as unknowns. The filter keeps dark playfields with bright detail spread across the frame.
+
+For individual off-topic clips, add the reviewed frame’s `id` from the training manifest to [non_game_frames.txt](src/alloy_dataset/non_game_frames.txt), one per line. The IDs identify the saved JPEGs. They contain no URLs or uploader names. Collection skips an exact match under any game. Verification, resume and base imports report a conflict if an excluded frame is already present. Keep evaluation splits fixed when comparing releases.
+
+Check `stats.json` for actual counts, rejected images and excluded games. Public feeds change over time, so keep the verified snapshot for comparisons.

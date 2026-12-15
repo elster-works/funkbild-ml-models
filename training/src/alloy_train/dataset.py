@@ -42,6 +42,14 @@ class GameplayDataset(Dataset[tuple[torch.Tensor, int]]):
             num_classes=self.catalog.num_classes,
             allow_ood=is_ood,
         )
+        ood_slugs = {game.slug for game in self.catalog.ood_games}
+        for rec in self.records:
+            if is_ood:
+                valid = rec.class_index == -1 and rec.slug in ood_slugs
+            else:
+                valid = self.catalog.class_by_index(rec.class_index).slug == rec.slug
+            if not valid or rec.split != self.split:
+                raise ValueError(f"Incorrect class index or split for {rec.id!r} in {split_path}")
 
         if verify_files:
             missing = [
@@ -52,6 +60,21 @@ class GameplayDataset(Dataset[tuple[torch.Tensor, int]]):
                 raise FileNotFoundError(
                     f"Split '{self.split}' references {len(missing)} missing image(s) under {self.data_dir}: {preview}"
                 )
+
+    def replay_training_images(self, manifest: str | Path, extra_passes: int) -> None:
+        """Repeat an older training subset, using only the current paths and class indices."""
+        if self.split != "train" or extra_passes < 1:
+            raise ValueError("Replay requires the training split and at least one extra pass")
+        previous = load_split_records(manifest)
+        if not previous or any(r.split != "train" or r.class_index < 0 for r in previous):
+            raise ValueError("Replay requires a nonempty manifest of training images")
+        expected = {r.id: (r.slug, r.group_id) for r in previous}
+        if len(expected) != len(previous):
+            raise ValueError("Duplicate image ID in replay manifest")
+        matching = [r for r in self.records if r.id in expected]
+        if len(matching) != len(previous) or {r.id: (r.slug, r.group_id) for r in matching} != expected:
+            raise ValueError("Replay images must already be in training with the same game and uploader group")
+        self.records.extend(matching * extra_passes)
 
     def __len__(self) -> int:
         return len(self.records)

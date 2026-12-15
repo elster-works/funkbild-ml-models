@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import unicodedata
 from dataclasses import dataclass
 
 from alloy_dataset.config import (
@@ -11,6 +13,7 @@ from alloy_dataset.config import (
     CURATED_TRAIN_GAMES,
     NON_GAME_NAME_SUBSTRINGS,
     STEAM_APPID_DENYLIST,
+    TWITCH_CATEGORY_DENYLIST,
     PipelineConfig,
 )
 from alloy_dataset.models import GameSpec
@@ -29,14 +32,20 @@ class SteamAppInfo:
     store_screenshots: list[str]
 
 
-def is_denylisted_steam_app(appid: int, name: str | None = None, app_type: str | None = None) -> str | None:
+def is_denylisted_steam_app(appid: int | None, name: str | None = None, app_type: str | None = None) -> str | None:
     """Return a human-readable rejection reason if a Steam app is not a valid game class."""
-    if appid in STEAM_APPID_DENYLIST:
+    if appid is not None and appid in STEAM_APPID_DENYLIST:
         return STEAM_APPID_DENYLIST[appid]
     if app_type is not None and app_type.lower() != "game":
         return f"Steam appdetails type is '{app_type}', not 'game'"
     if name:
+        if _title_slug(name).replace("-", "") in _NON_GAME_TITLES:
+            return f"Non-game category or utility: {name}"
         lower = name.lower()
+        # Match standalone edition markers, including "(Demo)" and "Game-SDK".
+        # A substring match would also discard titles like "The Demon Slayer".
+        if marker := re.search(r"\b(?:demo|sdk)\b", lower):
+            return f"Title '{name}' matched non-game filter '{marker.group()}'"
         for substr in NON_GAME_NAME_SUBSTRINGS:
             if substr in lower:
                 return f"Title '{name}' matched non-game filter '{substr}'"
@@ -87,107 +96,118 @@ async def fetch_steam_appdetails(http: PoliteHttpClient, appid: int) -> SteamApp
     )
 
 
+def _title_slug(title: str) -> str:
+    normalized = unicodedata.normalize("NFKD", title.replace("™", "").replace("®", ""))
+    ascii_name = normalized.encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-")
+
+
+_NON_GAME_TITLES = {
+    _title_slug(title).replace("-", "")
+    for title in (
+        *TWITCH_CATEGORY_DENYLIST.values(),
+        "Wallpaper Engine",
+        "OBS Studio",
+        "Aimlabs",
+        "Blender",
+        "Aseprite",
+        "SteamVR",
+        "OVR Advanced Settings",
+        "OVR Toolkit",
+        "XSOverlay",
+        "Borderless Gaming",
+        "Lossless Scaling",
+        "Soundpad",
+        "tModLoader",
+        "Bongo Cat",
+        "VPet-Simulator",
+        "Crosshair X",
+        "Crosshair V2",
+        "Hone",
+    )
+}
+
+
+def exclusion_reason(spec: GameSpec) -> str | None:
+    """Apply the same game-only policy to curated, held-out and live sources."""
+    if spec.twitch_id is not None and spec.twitch_id in TWITCH_CATEGORY_DENYLIST:
+        return f"Excluded Twitch category: {TWITCH_CATEGORY_DENYLIST[spec.twitch_id]}"
+    for title in (spec.slug, spec.medal_slug, *spec.aliases):
+        if title and _title_slug(title).replace("-", "") in _NON_GAME_TITLES:
+            return f"Non-game category or utility: {title}"
+    return is_denylisted_steam_app(spec.steam_appid, spec.name)
+
+
 async def resolve_candidate_catalog(
     http: PoliteHttpClient,
     cfg: PipelineConfig,
 ) -> tuple[list[GameSpec], list[GameSpec], dict[int, SteamAppInfo], list[dict[str, object]]]:
-    """Validate curated games and report excluded Steam Charts entries.
-
-    Returns (train_specs, ood_specs, steam_info_by_appid, excluded_log).
-    """
-    charts = await fetch_steam_charts(http)
-    excluded: list[dict[str, object]] = []
+    """Keep the curated set stable and optionally extend it with verified Steam chart games."""
+    curated = (*CURATED_TRAIN_GAMES, *CURATED_OOD_GAMES)
+    slugs = {s.slug for s in curated}
+    if any(not re.fullmatch(r"[a-z0-9-]+", slug) for slug in slugs):
+        raise ValueError("Invalid game slug in the catalog")
+    if len(slugs) != len(curated):
+        raise ValueError("Duplicate slug across training and OOD games")
+    # A renamed category must not supply images to both a known and an unknown game.
+    for field in ("steam_appid", "medal_slug", "twitch_id"):
+        ids = [value for spec in curated if (value := getattr(spec, field)) is not None]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"Duplicate {field} across training and OOD games")
+    appids = {s.steam_appid for s in curated if s.steam_appid is not None}
+    grid_ids = [s.steamgriddb_id for s in curated if s.steamgriddb_id is not None]
+    if any(type(gid) is not int or not 0 < gid < 2**31 for gid in grid_ids) or len(grid_ids) != len(set(grid_ids)):
+        raise ValueError("Invalid or duplicate SteamGridDB ID across training and OOD games")
+    reserved = slugs | {_title_slug(name) for s in curated for name in (s.name, *s.aliases)}
+    charts = await fetch_steam_charts(http) if cfg.steam_top else {}
+    new_appids = [
+        appid
+        for appid, (rank, _) in sorted(charts.items(), key=lambda item: item[1][0])
+        if 0 < rank <= cfg.steam_top and appid not in appids
+    ]
+    # Verify live additions before assigning them a label. Curated games have
+    # stable IDs and only need store data when collecting their Steam images.
+    to_fetch = [a for a in new_appids if a not in STEAM_APPID_DENYLIST]
+    results = await asyncio.gather(*(fetch_steam_appdetails(http, a) for a in to_fetch))
+    details = dict(zip(to_fetch, results, strict=True))
     steam_info: dict[int, SteamAppInfo] = {}
+    excluded: list[dict[str, object]] = []
+    train: list[GameSpec] = []
+    ood: list[GameSpec] = []
 
-    # Log denylisted Steam Charts apps so filtering is explicit and auditable.
-    for appid, (rank, peak) in sorted(charts.items(), key=lambda kv: kv[1][0]):
-        reason = is_denylisted_steam_app(appid)
-        if reason is not None and rank <= 50:
-            excluded.append(
-                {
-                    "slug": f"steam-{appid}",
-                    "name": reason.split(" (")[0],
-                    "steam_appid": appid,
-                    "reason": f"Steam Charts #{rank} (peak {peak}): {reason}",
-                }
-            )
+    def exclude(spec: GameSpec, reason: str) -> None:
+        excluded.append(
+            {
+                "slug": spec.slug,
+                "name": spec.name,
+                "steam_appid": spec.steam_appid,
+                "reason": reason,
+            }
+        )
 
-    # Fetch Steam Store appdetails concurrently (bounded politely by http._store_sem = 3)
-    all_steam_appids = sorted(
-        {
-            s.steam_appid
-            for s in (*CURATED_TRAIN_GAMES, *CURATED_OOD_GAMES)
-            if s.steam_appid is not None and is_denylisted_steam_app(s.steam_appid, s.name) is None
-        }
-    )
-    fetched_infos = await asyncio.gather(*(fetch_steam_appdetails(http, aid) for aid in all_steam_appids))
-    raw_info_by_appid: dict[int, SteamAppInfo | None] = dict(zip(all_steam_appids, fetched_infos, strict=True))
+    for spec in curated:
+        if reason := exclusion_reason(spec):
+            exclude(spec, reason)
+            continue
+        (ood if spec.is_ood else train).append(spec)
 
-    def validate_list(specs: tuple[GameSpec, ...]) -> list[GameSpec]:
-        validated: list[GameSpec] = []
-        seen_slugs: set[str] = set()
-        seen_appids: set[int] = set()
-        for spec in specs:
-            if spec.slug in seen_slugs:
-                raise ValueError(f"Duplicate slug in config: {spec.slug}")
-            if spec.steam_appid is None:
-                seen_slugs.add(spec.slug)
-                validated.append(spec)
-                continue
-            if spec.steam_appid in seen_appids:
-                raise ValueError(f"Duplicate Steam appid in config: {spec.steam_appid}")
-            deny_reason = is_denylisted_steam_app(spec.steam_appid, spec.name)
-            if deny_reason is not None:
-                excluded.append(
-                    {
-                        "slug": spec.slug,
-                        "name": spec.name,
-                        "steam_appid": spec.steam_appid,
-                        "reason": deny_reason,
-                    }
-                )
-                continue
-            info = raw_info_by_appid.get(spec.steam_appid)
-            if info is not None:
-                type_reason = is_denylisted_steam_app(spec.steam_appid, info.name, info.app_type)
-                if type_reason is not None:
-                    excluded.append(
-                        {
-                            "slug": spec.slug,
-                            "name": info.name or spec.name,
-                            "steam_appid": spec.steam_appid,
-                            "reason": type_reason,
-                        }
-                    )
-                    continue
-                steam_info[spec.steam_appid] = info
-            else:
-                logger.info(
-                    "Store appdetails unavailable for %s (%d); will still scrape Steam Community",
-                    spec.name,
-                    spec.steam_appid,
-                )
-            seen_slugs.add(spec.slug)
-            seen_appids.add(spec.steam_appid)
-            validated.append(spec)
-        return validated
+    for appid in new_appids:
+        info = details.get(appid)
+        name = info.name if info else ""
+        slug = _title_slug(name)
+        spec = GameSpec(slug or f"steam-{appid}", name, appid)
+        reason = is_denylisted_steam_app(appid, name, info.app_type if info else None)
+        if not info or not name:
+            reason = reason or "No verified Steam Store game metadata"
+        elif slug in reserved:
+            reason = "Title collides with an existing class, alias or held-out game"
+        elif len(train) >= cfg.max_classes:
+            reason = "Class limit reached"
+        if reason or not info:
+            exclude(spec, f"Steam Charts #{charts[appid][0]}: {reason}")
+            continue
+        train.append(spec)
+        reserved.add(spec.slug)
+        steam_info[appid] = info
 
-    train_specs = validate_list(CURATED_TRAIN_GAMES)
-    ood_specs = validate_list(CURATED_OOD_GAMES)
-
-    # Assert strict disjointness between training classes and OOD games
-    train_slugs = {s.slug for s in train_specs}
-    ood_slugs = {s.slug for s in ood_specs}
-    overlap_slugs = train_slugs & ood_slugs
-    if overlap_slugs:
-        raise ValueError(f"Train/OOD slug overlap: {overlap_slugs}")
-    train_appids = {s.steam_appid for s in train_specs if s.steam_appid is not None}
-    ood_appids = {s.steam_appid for s in ood_specs if s.steam_appid is not None}
-    overlap_appids = train_appids & ood_appids
-    if overlap_appids:
-        raise ValueError(f"Train/OOD appid overlap: {overlap_appids}")
-
-    # Enforce configured upper bounds
-    train_specs = train_specs[: cfg.max_classes]
-    ood_specs = ood_specs[: cfg.max_ood_games]
-    return train_specs, ood_specs, steam_info, excluded
+    return train[: cfg.max_classes], ood[: cfg.max_ood_games], steam_info, excluded

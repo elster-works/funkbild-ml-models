@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -15,8 +18,16 @@ from torch.utils.data import DataLoader
 
 from alloy_train.dataset import GameplayDataset
 from alloy_train.model import GameClassifier
-from alloy_train.schema import DatasetCatalog, load_catalog, utc_now_iso, write_json
+from alloy_train.schema import (
+    DEFAULT_MODEL_NAME,
+    DatasetCatalog,
+    file_sha256,
+    load_catalog,
+    utc_now_iso,
+    write_json,
+)
 from alloy_train.transforms import PreprocessConfig, build_eval_transform
+from alloy_train.weights import decode_weights
 
 
 @dataclass(frozen=True)
@@ -58,7 +69,7 @@ def load_checkpoint_model(
     device: torch.device,
 ) -> tuple[GameClassifier, dict[str, Any], PreprocessConfig]:
     """Load a saved GameClassifier checkpoint and its exact PreprocessConfig."""
-    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     input_size_raw = ckpt["input_size"]
     input_size = (int(input_size_raw[0]), int(input_size_raw[1]))
 
@@ -72,7 +83,7 @@ def load_checkpoint_model(
         drop_path_rate=0.0,
         img_size=input_size,
     )
-    model.load_state_dict(ckpt["model_state_dict"])
+    model.load_state_dict(decode_weights(ckpt))
     model.to(device)
     model.eval()
 
@@ -226,13 +237,18 @@ def calibrate_ood_thresholds(
     SPEC.md rule:
         isOutOfDistribution = (top1_prob < confidence_threshold) or (energy > ood_energy_threshold)
     """
+    if not 0 < target_id_recall <= 1 or len(val_logits) == 0:
+        raise ValueError("Calibration requires validation images and target_id_recall in (0, 1]")
+    required = math.ceil(target_id_recall * len(val_logits))
     val_probs = compute_softmax(val_logits, temperature=temperature)
     val_msp = np.max(val_probs, axis=-1)
     val_energy = compute_energy(val_logits, temperature=temperature)
 
     if ood_logits is None or len(ood_logits) == 0:
-        conf_thr = float(np.clip(np.quantile(val_msp, 1.0 - target_id_recall), 0.20, 0.65))
-        energy_thr = float(np.quantile(val_energy, target_id_recall))
+        # Split the allowed false rejections between the two gates.
+        budget = len(val_logits) - required
+        conf_thr = math.floor(np.sort(val_msp)[budget // 2] * 1e6) / 1e6
+        energy_thr = math.ceil(np.sort(val_energy)[-1 - (budget - budget // 2)] * 1e6) / 1e6
         val_id_recall = float(np.mean((val_msp >= conf_thr) & (val_energy <= energy_thr)))
         return OodCalibrationResult(
             confidence_threshold=conf_thr,
@@ -261,54 +277,22 @@ def calibrate_ood_thresholds(
     energy_fpr95 = _compute_fpr_at_95_id_tpr(val_energy, ood_energy)
     msp_fpr95 = _compute_fpr_at_95_id_tpr(1.0 - val_msp, 1.0 - ood_msp)
 
-    # Build candidate thresholds spanning ID tail, OOD upper tail, and midpoints between them.
-    id_low_q = np.linspace(0.0, 0.10, 21)
-    conf_candidates = set(float(np.clip(np.quantile(val_msp, q), 0.15, 0.85)) for q in id_low_q)
-    conf_candidates.update(float(np.clip(x, 0.15, 0.85)) for x in (0.20, 0.30, 0.35, 0.45, 0.55, 0.65, 0.75))
-    mid_conf = 0.5 * (float(np.quantile(val_msp, 0.05)) + float(np.quantile(ood_msp, 0.95)))
-    conf_candidates.add(float(np.clip(mid_conf, 0.15, 0.85)))
-
-    id_high_q = np.linspace(0.90, 1.0, 21)
-    energy_candidates = set(float(np.quantile(val_energy, q)) for q in id_high_q)
-    mid_energy = 0.5 * (float(np.quantile(val_energy, 0.95)) + float(np.quantile(ood_energy, 0.05)))
-    energy_candidates.add(mid_energy)
-    energy_candidates.add(float(np.max(val_energy)) + 0.5)
-
-    # Relax recall floor slightly only when validation sets are tiny (< 20 items).
-    effective_recall_floor = target_id_recall if len(val_logits) >= 20 else min(target_id_recall, 0.90)
-
-    id_energy_span = max(float(np.std(val_energy)), 1e-3)
-    best_tuple: tuple[float, float, float, float, float] | None = None
-    best_pair: tuple[float, float] | None = None
-    best_stats: tuple[float, float] | None = None
-
-    for c_thr in sorted(conf_candidates):
-        id_ok_c = val_msp >= c_thr
-        ood_rej_c = ood_msp < c_thr
-        for e_thr in sorted(energy_candidates):
-            id_recall = float(np.mean(id_ok_c & (val_energy <= e_thr)))
-            if id_recall + 1e-12 < effective_recall_floor:
-                continue
-            ood_rejection = float(np.mean(ood_rej_c | (ood_energy > e_thr)))
-            # Prefer highest OOD rejection, then higher ID recall, then a centered margin away from ID boundary.
-            conf_margin = float(np.quantile(val_msp, 0.05)) - c_thr
-            energy_margin = (e_thr - float(np.quantile(val_energy, 0.95))) / id_energy_span
-            margin_score = min(max(conf_margin, -0.5), 0.3) + min(max(energy_margin, -2.0), 1.0)
-            score_key = (round(ood_rejection, 6), round(id_recall, 6), margin_score, -abs(c_thr - 0.40), -e_thr)
-            if best_tuple is None or score_key > best_tuple:
-                best_tuple = score_key
-                best_pair = (c_thr, e_thr)
-                best_stats = (id_recall, ood_rejection)
-
-    if best_pair is None or best_stats is None:
-        # Fallback if no candidate hit recall floor.
-        conf_thr = float(np.clip(np.quantile(val_msp, 0.025), 0.15, 0.85))
-        energy_thr = float(np.quantile(val_energy, 0.975))
-        id_recall = float(np.mean((val_msp >= conf_thr) & (val_energy <= energy_thr)))
-        ood_rejection = float(np.mean((ood_msp < conf_thr) | (ood_energy > energy_thr)))
-    else:
-        conf_thr, energy_thr = best_pair
-        id_recall, ood_rejection = best_stats
+    # For each feasible confidence threshold the tightest possible energy gate
+    # is the required-th smallest energy among the surviving validation images.
+    # Round outwards to keep the requested recall in the six-decimal JSON export.
+    candidates = np.sort(val_msp)[: len(val_msp) - required + 1]
+    best = (-1, -1)
+    for confidence in np.unique(np.floor(candidates * 1e6) / 1e6):
+        surviving = val_energy[val_msp >= confidence]
+        boundary = np.partition(surviving, required - 1)[required - 1]
+        energy = math.ceil(boundary * 1e6) / 1e6
+        rejected = np.count_nonzero((ood_msp < confidence) | (ood_energy > energy))
+        accepted = np.count_nonzero(surviving <= energy)
+        if (rejected, accepted) > best:
+            best = (rejected, accepted)
+            conf_thr, energy_thr = confidence, energy
+    ood_rejection = best[0] / len(ood_logits)
+    id_recall = best[1] / len(val_logits)
 
     return OodCalibrationResult(
         confidence_threshold=float(conf_thr),
@@ -323,6 +307,33 @@ def calibrate_ood_thresholds(
         val_id_count=int(len(val_logits)),
         ood_count=int(len(ood_logits)),
     )
+
+
+def _ood_test_mask(slugs: list[str], seed: int) -> np.ndarray:
+    """Hold out entire unknown games. A lone game is used for calibration only."""
+    games = np.random.default_rng(seed).permutation(sorted(set(slugs)))
+    held_out = set(games[: len(games) // 2])
+    return np.array([slug in held_out for slug in slugs], dtype=bool)
+
+
+def _evaluate_unknown_games(
+    logits: np.ndarray,
+    id_energy: np.ndarray,
+    id_msp: np.ndarray,
+    temperature: float,
+    thresholds: OodCalibrationResult,
+) -> dict[str, Any]:
+    energy = compute_energy(logits, temperature)
+    msp = compute_softmax(logits, temperature).max(axis=1)
+    rejected = (msp < thresholds.confidence_threshold) | (energy > thresholds.ood_energy_threshold)
+    unknown = np.concatenate([np.zeros(len(id_energy)), np.ones(len(energy))])
+    return {
+        "count": len(logits),
+        "rejected": int(rejected.sum()),
+        "rejection_rate": round(float(rejected.mean()), 6),
+        "energy_auroc": round(float(roc_auc_score(unknown, np.concatenate([id_energy, energy]))), 6),
+        "msp_auroc": round(float(roc_auc_score(unknown, 1 - np.concatenate([id_msp, msp]))), 6),
+    }
 
 
 def evaluate_multiframe_clips(
@@ -379,6 +390,23 @@ def evaluate_multiframe_clips(
     }
 
 
+@contextmanager
+def _calibration_precision(device: torch.device) -> Iterator[None]:
+    """Keep calibration in float32 even when training enabled CUDA's TF32 fast path."""
+    if device.type != "cuda":
+        yield
+        return
+    precision = torch.get_float32_matmul_precision()
+    allow_tf32 = torch.backends.cudnn.allow_tf32
+    try:
+        torch.set_float32_matmul_precision("highest")
+        torch.backends.cudnn.allow_tf32 = False
+        yield
+    finally:
+        torch.backends.cudnn.allow_tf32 = allow_tf32
+        torch.set_float32_matmul_precision(precision)
+
+
 @torch.no_grad()
 def collect_predictions(
     model: GameClassifier,
@@ -388,11 +416,12 @@ def collect_predictions(
     model.eval()
     logits_chunks: list[np.ndarray] = []
     label_chunks: list[np.ndarray] = []
-    for images, labels in loader:
-        images = images.to(device, non_blocking=(device.type == "cuda"))
-        logits, _ = model(images)
-        logits_chunks.append(logits.detach().cpu().float().numpy())
-        label_chunks.append(labels.detach().cpu().numpy())
+    with _calibration_precision(device):
+        for images, labels in loader:
+            images = images.to(device, non_blocking=(device.type == "cuda"))
+            logits, _ = model(images)
+            logits_chunks.append(logits.detach().cpu().float().numpy())
+            label_chunks.append(labels.detach().cpu().numpy())
 
     if not logits_chunks:
         return np.empty((0, model.num_classes), dtype=np.float32), np.empty((0,), dtype=np.int64)
@@ -466,13 +495,11 @@ def render_evaluation_summary_md(report: dict[str, Any]) -> str:
     val = report["val"]
 
     lines = [
-        f"# Evaluation summary: {report['model_name']}",
+        f"# Evaluation of {report['model_name']}",
         "",
-        f"- Architecture: `{report['architecture']}`",
-        f"- Input: `{report['preprocess']['input_size'][0]}x{report['preprocess']['input_size'][1]}` "
-        f"(`{report['preprocess']['resize_mode']}`, `{report['preprocess']['interpolation']}`)",
-        f"- Classes: `{report['num_classes']}`",
-        f"- Evaluated at: `{report['evaluated_at']}`",
+        f"`{report['architecture']}` predicts {report['num_classes']} games from "
+        f"{report['preprocess']['input_size'][0]} × {report['preprocess']['input_size'][1]} images "
+        f"(width × height, {report['preprocess']['resize_mode']} resize, {report['preprocess']['interpolation']}).",
         "",
         "## Classification metrics",
         "",
@@ -482,32 +509,55 @@ def render_evaluation_summary_md(report: dict[str, Any]) -> str:
         f"{val['top5']:.4f} | {val['macro_f1']:.4f} | {val['weighted_f1']:.4f} | {cal['ece_after']:.4f} |",
         f"| Test (single frame) | {test['count']} | {test['top1']:.4f} | {test['top3']:.4f} | "
         f"{test['top5']:.4f} | {test['macro_f1']:.4f} | {test['weighted_f1']:.4f} | {test['ece']:.4f} |",
-        f"| Test ({mf['clip_frames']}-frame clips) | {mf['total_clips']} | {mf['top1']:.4f} | "
+        f"| Test ({mf['clip_frames']}-frame pools) | {mf['total_clips']} | {mf['top1']:.4f} | "
         f"{mf['top3']:.4f} | - | - | - | - |",
         "",
-        "## Calibration and OOD rejection",
+        "Frame pools simulate a clip by combining random screenshots of the same game. "
+        "The single-frame scores include images the model would reject.",
         "",
-        f"- Temperature: `{cal['temperature']:.4f}` "
-        f"(val NLL `{cal['nll_before']:.4f}` -> `{cal['nll_after']:.4f}`, "
-        f"ECE `{cal['ece_before']:.4f}` -> `{cal['ece_after']:.4f}`)",
-        f"- Calibrated `confidence_threshold`: `{ood['confidence_threshold']:.4f}`",
-        f"- Calibrated `ood_energy_threshold`: `{ood['ood_energy_threshold']:.4f}`",
-        f"- Val ID recall at thresholds: `{ood['val_id_recall']:.4f}` (target `{ood['target_id_recall']:.2f}`)",
-        f"- Test single-frame ID acceptance: `{test['id_acceptance_rate']:.4f}`",
-        f"- Test {mf['clip_frames']}-frame clip ID acceptance: `{mf['id_acceptance_rate']:.4f}`",
+        "## Test frames by source",
+        "",
+        "| Source | Frames | Top-1 | Accepted |",
+        "| --- | ---: | ---: | ---: |",
     ]
+    for source, metrics in report["test_by_source"].items():
+        lines.append(
+            f"| `{source}` | {metrics['count']} | {metrics['top1']:.2%} | {metrics['id_acceptance_rate']:.2%} |"
+        )
 
+    lines.extend(
+        [
+            "",
+            "## Calibration and rejection",
+            "",
+            f"Temperature scaling (T = {cal['temperature']:.6f}) changed validation expected calibration "
+            f"error (ECE) from {cal['ece_before']:.4f} to {cal['ece_after']:.4f}.",
+            "",
+            f"Accept a suggestion when its probability is at least {ood['confidence_threshold']:.6f} "
+            f"and energy is at most {ood['ood_energy_threshold']:.6f}. "
+            f"This accepts {ood['val_id_recall']:.2%} of known validation images "
+            f"(target {ood['target_id_recall']:.2%}) and {test['id_acceptance_rate']:.2%} of known test images. "
+            f"Of {test['accepted']} accepted test images, {test['accepted_correct']} had a correct top suggestion.",
+            "",
+        ]
+    )
     if ood["ood_count"] > 0:
         lines.extend(
             [
-                f"- OOD samples: `{ood['ood_count']}`",
-                f"- OOD energy AUROC: `{ood['energy_auroc']:.4f}` (FPR@95% ID TPR: `{ood['energy_fpr_at_95_id_tpr']:.4f}`)",
-                f"- OOD MSP AUROC: `{ood['msp_auroc']:.4f}` (FPR@95% ID TPR: `{ood['msp_fpr_at_95_id_tpr']:.4f}`)",
-                f"- Joint OOD rejection rate: `{ood['val_ood_rejection_rate']:.4f}`",
+                "| Unknown games | Titles | Frames | Rejected | Energy AUROC |",
+                "| --- | ---: | ---: | ---: | ---: |",
+                f"| Used to choose thresholds | {len(ood['games'])} | {ood['ood_count']} | "
+                f"{ood['val_ood_rejection_rate']:.2%} | {ood['energy_auroc']:.4f} |",
             ]
         )
     else:
-        lines.append("- OOD split: not provided (thresholds derived from val ID quantiles)")
+        lines.append("No unknown games were available. Thresholds use the known validation images alone.")
+
+    if held_out := report.get("ood_test"):
+        lines.append(
+            f"| Held out for testing | {len(held_out['games'])} | {held_out['count']} | "
+            f"{held_out['rejection_rate']:.2%} | {held_out['energy_auroc']:.4f} |"
+        )
 
     worst_classes = report["per_class"][:10]
     if worst_classes:
@@ -568,6 +618,7 @@ def run_evaluation(
 
     catalog = load_catalog(data_root / "catalog.json")
     model, ckpt, preprocess = load_checkpoint_model(checkpoint_path, device)
+    catalog.validate_checkpoint(ckpt)
     eval_transform = build_eval_transform(preprocess)
 
     def _make_loader(split_name: str, allow_ood: bool = False) -> DataLoader[tuple[torch.Tensor, int]]:
@@ -578,6 +629,7 @@ def run_evaluation(
             catalog=catalog,
             allow_ood=allow_ood,
         )
+        print(f"[eval] scoring {len(ds)} {split_name} images on {device}", flush=True)
         return DataLoader(
             ds,
             batch_size=batch_size,
@@ -587,36 +639,64 @@ def run_evaluation(
         )
 
     val_logits, val_labels = collect_predictions(model, _make_loader("val"), device)
-    test_logits, test_labels = collect_predictions(model, _make_loader("test"), device)
+    test_loader = _make_loader("test")
+    test_logits, test_labels = collect_predictions(model, test_loader, device)
+    assert isinstance(test_loader.dataset, GameplayDataset)
+    test_sources = np.array([record.source for record in test_loader.dataset.records])
 
     ood_split_path = data_root / "splits" / "ood.jsonl"
     ood_logits: np.ndarray | None = None
+    ood_test_logits: np.ndarray | None = None
+    calibration_games: list[str] = []
+    held_out_games: list[str] = []
     if ood_split_path.is_file():
         ood_loader = _make_loader("ood", allow_ood=True)
-        if len(ood_loader.dataset) > 0:  # type: ignore[arg-type]
-            ood_logits, _ = collect_predictions(model, ood_loader, device)
+        ood_dataset = ood_loader.dataset
+        assert isinstance(ood_dataset, GameplayDataset)
+        if len(ood_dataset):
+            all_ood_logits, _ = collect_predictions(model, ood_loader, device)
+            slugs = [row.slug for row in ood_dataset.records]
+            test_mask = _ood_test_mask(slugs, seed)
+            ood_logits = all_ood_logits[~test_mask]
+            calibration_games = sorted(set(np.asarray(slugs)[~test_mask].tolist()))
+            if test_mask.any():
+                ood_test_logits = all_ood_logits[test_mask]
+                held_out_games = sorted(set(np.asarray(slugs)[test_mask].tolist()))
 
     temp_result = fit_temperature(val_logits, val_labels)
+    temperature = round(temp_result.temperature, 6)
     ood_result = calibrate_ood_thresholds(
         val_logits,
         ood_logits,
-        temperature=temp_result.temperature,
+        temperature=temperature,
         target_id_recall=target_id_recall,
     )
 
     val_preds = np.argmax(val_logits, axis=-1)
-    test_probs = compute_softmax(test_logits, temperature=temp_result.temperature)
+    test_probs = compute_softmax(test_logits, temperature=temperature)
     test_preds = np.argmax(test_logits, axis=-1)
     test_msp = np.max(test_probs, axis=-1)
-    test_energy = compute_energy(test_logits, temperature=temp_result.temperature)
+    test_energy = compute_energy(test_logits, temperature=temperature)
     test_id_accepted = (test_msp >= ood_result.confidence_threshold) & (
         test_energy <= ood_result.ood_energy_threshold
     )
+    correct = test_preds == test_labels
+    by_source = {}
+    for source in sorted(set(test_sources.tolist())):
+        mask = test_sources == source
+        by_source[source] = {
+            "count": int(mask.sum()),
+            "correct": int(correct[mask].sum()),
+            "top1": round(float(correct[mask].mean()), 6),
+            "id_acceptance_rate": round(float(test_id_accepted[mask].mean()), 6),
+            "accepted": int(test_id_accepted[mask].sum()),
+            "accepted_correct": int(correct[mask & test_id_accepted].sum()),
+        }
 
     multiframe = evaluate_multiframe_clips(
         test_logits,
         test_labels,
-        temperature=temp_result.temperature,
+        temperature=temperature,
         confidence_threshold=ood_result.confidence_threshold,
         ood_energy_threshold=ood_result.ood_energy_threshold,
         clip_frames=clip_frames,
@@ -634,7 +714,10 @@ def run_evaluation(
     report: dict[str, Any] = {
         "evaluated_at": utc_now_iso(),
         "checkpoint": str(Path(checkpoint_path).resolve()),
-        "model_name": str(ckpt.get("model_name", "alloy-game-v1")),
+        "checkpoint_sha256": file_sha256(checkpoint_path),
+        "weight_storage": ckpt.get("weight_storage", "fp32"),
+        "seed": seed,
+        "model_name": str(ckpt.get("model_name", DEFAULT_MODEL_NAME)),
         "architecture": str(ckpt["backbone"]),
         "head_type": str(ckpt.get("head_type", "cosine")),
         "num_classes": int(catalog.num_classes),
@@ -666,14 +749,24 @@ def run_evaluation(
             "top5": round(compute_topk_accuracy(test_logits, test_labels, k=5), 6),
             "macro_f1": round(float(f1_score(test_labels, test_preds, average="macro", zero_division=0)), 6),
             "weighted_f1": round(float(f1_score(test_labels, test_preds, average="weighted", zero_division=0)), 6),
-            "nll": round(compute_nll(test_logits, test_labels, temperature=temp_result.temperature), 6),
+            "nll": round(compute_nll(test_logits, test_labels, temperature=temperature), 6),
             "ece": round(compute_ece(test_probs, test_labels), 6),
             "id_acceptance_rate": round(float(np.mean(test_id_accepted)), 6),
+            "accepted": int(test_id_accepted.sum()),
+            "accepted_correct": int(correct[test_id_accepted].sum()),
         },
+        "test_by_source": by_source,
         "test_multiframe": multiframe,
         "per_class": per_class,
         "top_confused_pairs": confused_pairs,
     }
+
+    report["ood"]["games"] = calibration_games
+    if ood_test_logits is not None:
+        report["ood_test"] = {
+            "games": held_out_games,
+            **_evaluate_unknown_games(ood_test_logits, test_energy, test_msp, temperature, ood_result),
+        }
 
     report_path = write_json(out_root / "evaluation_report.json", report)
     summary_md = render_evaluation_summary_md(report)

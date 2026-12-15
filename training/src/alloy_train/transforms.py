@@ -12,7 +12,6 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
-from torchvision.transforms import InterpolationMode as TvInterpolationMode
 from torchvision.transforms import functional as TF
 
 from alloy_train.schema import InterpolationMode, ResizeMode
@@ -32,14 +31,6 @@ def _pil_resampling(interpolation: InterpolationMode) -> Image.Resampling:
         return Image.Resampling.BICUBIC
     if interpolation == "bilinear":
         return Image.Resampling.BILINEAR
-    raise ValueError(f"Unsupported interpolation mode: {interpolation!r}")
-
-
-def _tv_interpolation(interpolation: InterpolationMode) -> TvInterpolationMode:
-    if interpolation == "bicubic":
-        return TvInterpolationMode.BICUBIC
-    if interpolation == "bilinear":
-        return TvInterpolationMode.BILINEAR
     raise ValueError(f"Unsupported interpolation mode: {interpolation!r}")
 
 
@@ -118,18 +109,18 @@ class RandomHudPreservingCropOrResize:
         crop_ratio: tuple[float, float] = (0.85, 1.18),
     ) -> None:
         self.full_resize = ResizeToTarget(input_size, resize_mode=resize_mode, interpolation=interpolation)
-        self.zoom_crop = transforms.RandomResizedCrop(
-            size=(int(input_size[1]), int(input_size[0])),
-            scale=crop_scale,
-            ratio=crop_ratio,
-            interpolation=_tv_interpolation(interpolation),
-            antialias=True,
-        )
+        self.crop_scale = crop_scale
+        self.crop_ratio = crop_ratio
         self.zoom_crop_prob = float(zoom_crop_prob)
 
     def __call__(self, image: Image.Image) -> Image.Image:
         if random.random() < self.zoom_crop_prob:
-            return self.zoom_crop(image)
+            # A fixed near-square ratio makes the requested area impossible for
+            # widescreen frames, causing RandomResizedCrop to silently center-crop.
+            aspect = image.width / image.height
+            ratio = (self.crop_ratio[0] * aspect, self.crop_ratio[1] * aspect)
+            crop = transforms.RandomResizedCrop.get_params(image, self.crop_scale, ratio)
+            image = TF.crop(image, *crop)
         return self.full_resize(image)
 
 

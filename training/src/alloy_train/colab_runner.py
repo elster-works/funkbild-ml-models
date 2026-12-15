@@ -6,26 +6,35 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timezone
+from importlib import metadata
 from pathlib import Path
 
-from alloy_train.model import DEFAULT_BACKBONE
-from alloy_train.schema import DEFAULT_MODEL_NAME
+from alloy_train.recipe import TrainingParser, training_options, validate_replay_options
+from alloy_train.schema import DEFAULT_MODEL_NAME, file_sha256
 
 VALID_GPU_TARGETS: tuple[str, ...] = ("A100", "H100", "L4", "G4", "T4", "CPU")
+UPLOAD_BATCH_PARTS = 32
 COLAB_EXTRA_PACKAGES: tuple[str, ...] = (
-    "timm",
-    "onnx",
-    "onnxruntime",
-    "onnxscript",
+    "timm==1.0.32",
+    "onnx==1.23.2",
+    "onnxruntime==1.32.0",
+    "onnxscript==0.7.2",
+    "pillow==13.0.0",
     "scikit-learn",
 )
+
+REMOTE_INPUTS = {"resume": "/content/warm_start.pt", "replay_train": "/content/replay.jsonl"}
 
 EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
     {
@@ -52,6 +61,21 @@ AUTH_ERROR_MARKERS: tuple[str, ...] = (
 )
 
 
+def missing_colab_packages() -> list[str]:
+    """Return extras the notebook must install to match the Colab CLI."""
+    missing = []
+    for requirement in COLAB_EXTRA_PACKAGES:
+        name, _, expected = requirement.partition("==")
+        try:
+            installed = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            missing.append(requirement)
+        else:
+            if expected and installed != expected:
+                missing.append(requirement)
+    return missing
+
+
 def default_training_dir() -> Path:
     # src/alloy_train/colab_runner.py -> training
     return Path(__file__).resolve().parents[2]
@@ -63,10 +87,18 @@ def default_repo_root() -> Path:
 
 
 def build_colab_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Ensure PlaintextKeyring is configured on headless Linux if unset."""
+    """Use the host's configured keyring and certificate bundle for Colab."""
     env = dict(os.environ if base_env is None else base_env)
     if sys.platform.startswith("linux") and not env.get("PYTHON_KEYRING_BACKEND"):
         env["PYTHON_KEYRING_BACKEND"] = "keyrings.alt.file.PlaintextKeyring"
+    # On NixOS the Python used by uv tool run can lack a default OpenSSL CA
+    # file. The CLI's HTTPS uploads work through requests but kernel WebSockets
+    # need the system trust store as well.
+    if "WEBSOCKET_CLIENT_CA_BUNDLE" not in env:
+        for path in (env.get("SSL_CERT_FILE"), env.get("NIX_SSL_CERT_FILE"), "/etc/ssl/certs/ca-bundle.crt"):
+            if path and Path(path).is_file():
+                env["WEBSOCKET_CLIENT_CA_BUNDLE"] = path
+                break
     return env
 
 
@@ -143,6 +175,7 @@ def generate_remote_train_script(
     *,
     model_name: str,
     train_args: list[str],
+    train_only: bool = False,
     remote_dataset_tar: str = "/content/dataset_bundle.tar",
     remote_code_tar: str = "/content/training_code.tar.gz",
     remote_dataset_dir: str = "/content/dataset",
@@ -156,6 +189,7 @@ def generate_remote_train_script(
         {
             "model_name": model_name,
             "train_args": train_args,
+            "train_only": train_only,
             "remote_dataset_tar": remote_dataset_tar,
             "remote_code_tar": remote_code_tar,
             "remote_dataset_dir": remote_dataset_dir,
@@ -213,7 +247,7 @@ def main() -> None:
         vram_gb = props.total_memory / (1024**3)
         print(
             f"[colab-vm] gpu={{props.name}} vram={{vram_gb:.1f}}GiB "
-            f"bf16={{torch.cuda.is_bf16_supported()}}",
+            f"native_bf16={{torch.cuda.is_bf16_supported(including_emulation=False)}}",
             flush=True,
         )
         subprocess.run(["nvidia-smi"], check=False)
@@ -234,7 +268,6 @@ def main() -> None:
     extract_tar(code_tar, code_dir)
 
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    export_dir.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
     src_path = str(code_dir / "src")
@@ -250,23 +283,23 @@ def main() -> None:
         str(dataset_root),
         "--output-dir",
         str(artifacts_dir),
-        "--export-dir",
-        str(export_dir),
         "--model-name",
         str(CFG["model_name"]),
         *CFG["train_args"],
     ]
+    expected = [artifacts_dir / "best.pt", artifacts_dir / "metrics.jsonl"]
+    if not CFG["train_only"]:
+        cmd.extend(["--export-dir", str(export_dir)])
+        expected.extend([
+            export_dir / "model.onnx",
+            export_dir / "model_config.json",
+            export_dir / "labels.json",
+            artifacts_dir / "evaluation_report.json",
+            artifacts_dir / "evaluation_summary.md",
+        ])
     print("[colab-vm] running:", " ".join(cmd), flush=True)
     subprocess.run(cmd, env=env, check=True)
 
-    expected = [
-        export_dir / "model.onnx",
-        export_dir / "model_config.json",
-        export_dir / "labels.json",
-        artifacts_dir / "evaluation_report.json",
-        artifacts_dir / "evaluation_summary.md",
-        artifacts_dir / "metrics.jsonl",
-    ]
     for path in expected:
         if not path.is_file():
             raise FileNotFoundError(f"Expected output artifact missing on Colab VM: {{path}}")
@@ -282,30 +315,25 @@ def _run_cmd(
     cmd: list[str],
     *,
     env: dict[str, str],
-    capture: bool = False,
     check: bool = True,
+    quiet: bool = False,
     timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    print(f"[colab-runner] $ {shlex.join(cmd)}", flush=True)
-    if capture:
-        proc = subprocess.run(
-            cmd, env=env, text=True, capture_output=True, check=False, timeout=timeout
-        )
-        if proc.stdout:
-            sys.stdout.write(proc.stdout)
-            sys.stdout.flush()
-        if proc.stderr:
-            sys.stderr.write(proc.stderr)
-            sys.stderr.flush()
-        if check and proc.returncode != 0:
-            raise subprocess.CalledProcessError(
-                proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr
-            )
-        return proc
+    if not quiet:
+        print(f"[colab-runner] $ {shlex.join(cmd)}", flush=True)
+    proc = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False, timeout=timeout)
 
-    proc = subprocess.run(cmd, env=env, text=True, check=False, timeout=timeout)
+    # Failed transfers can include a signed Colab runtime URL in the CLI traceback.
+    def redact(text: str) -> str:
+        return re.sub(r"colab-runtime-proxy-token=[^&\s]+", "colab-runtime-proxy-token=[redacted]", text)
+
+    proc.stdout = redact(proc.stdout)
+    proc.stderr = redact(proc.stderr)
+    if not quiet:
+        print(proc.stdout, end="", flush=True)
+        print(proc.stderr, end="", file=sys.stderr, flush=True)
     if check and proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, cmd)
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr)
     return proc
 
 
@@ -314,29 +342,17 @@ def _is_auth_failure(output: str) -> bool:
     return any(marker in lowered for marker in AUTH_ERROR_MARKERS)
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        while True:
-            block = fh.read(1024 * 1024)
-            if not block:
-                break
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _run_cmd_with_retry(
     cmd: list[str],
     *,
     env: dict[str, str],
     attempts: int = 3,
-    capture: bool = False,
     timeout: float | None = 300.0,
 ) -> subprocess.CompletedProcess[str]:
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
-            return _run_cmd(cmd, env=env, capture=capture, check=True, timeout=timeout)
+            return _run_cmd(cmd, env=env, check=True, timeout=timeout)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             last_exc = exc
             if attempt >= attempts:
@@ -369,7 +385,7 @@ def _upload_file_chunked(
         )
         return
 
-    expected_sha256 = _sha256_file(local_path)
+    expected_sha256 = file_sha256(local_path)
     total_parts = (file_size + chunk_bytes - 1) // chunk_bytes
     print(
         f"[colab-runner] chunked upload {local_path.name} ({file_size / (1024**2):.1f} MiB) "
@@ -377,18 +393,16 @@ def _upload_file_chunked(
         flush=True,
     )
 
-    remote_chunk_prefix = f"{remote_path}.part"
-    chunk_file = tmp_dir / f"{local_path.name}.chunk"
-    part_names: list[str] = []
+    part_names = [f"{remote_path}.part{idx:04d}" for idx in range(total_parts)]
 
-    with local_path.open("rb") as src:
-        for idx in range(total_parts):
-            data = src.read(chunk_bytes)
-            if not data:
-                break
+    def upload_part(idx: int) -> None:
+        remote_part = part_names[idx]
+        chunk_file = tmp_dir / f"{local_path.name}.part{idx:04d}"
+        try:
+            with local_path.open("rb") as src:
+                src.seek(idx * chunk_bytes)
+                data = src.read(chunk_bytes)
             chunk_file.write_bytes(data)
-            remote_part = f"{remote_chunk_prefix}{idx:04d}"
-            part_names.append(remote_part)
             print(
                 f"[colab-runner] uploading part {idx + 1}/{total_parts} ({len(data) / (1024**2):.1f} MiB) -> {remote_part}",
                 flush=True,
@@ -397,40 +411,68 @@ def _upload_file_chunked(
                 [*base_cmd, "upload", "-s", session_name, str(chunk_file), remote_part],
                 env=env,
             )
-    if chunk_file.exists():
-        chunk_file.unlink()
+        finally:
+            chunk_file.unlink(missing_ok=True)
 
-    reassemble_script = tmp_dir / f"reassemble_{local_path.name}.py"
-    reassemble_script.write_text(
-        f"""
+    def assemble(parts: list[str], destination: str, expected: str) -> None:
+        reassemble_script = tmp_dir / f"reassemble_{local_path.name}.py"
+        reassemble_script.write_text(
+            f"""
 import hashlib
 from pathlib import Path
 
-parts = {part_names!r}
-dest = Path({remote_path!r})
+parts = [Path(name) for name in {parts!r}]
+dest = Path({destination!r})
 dest.parent.mkdir(parents=True, exist_ok=True)
-h = hashlib.sha256()
-with dest.open("wb") as out:
-    for p_str in parts:
-        p = Path(p_str)
-        data = p.read_bytes()
-        h.update(data)
-        out.write(data)
-        p.unlink()
-actual = h.hexdigest()
-expected = {expected_sha256!r}
+expected = {expected!r}
+if all(p.is_file() for p in parts):
+    h = hashlib.sha256()
+    temp = dest.with_name(dest.name + ".partial")
+    with temp.open("wb") as out:
+        for p in parts:
+            with p.open("rb") as src:
+                while data := src.read(1024 * 1024):
+                    h.update(data)
+                    out.write(data)
+    actual = h.hexdigest()
+    if actual == expected:
+        temp.replace(dest)
+else:
+    # The kernel may have finished the previous attempt after a disconnect.
+    with dest.open("rb") as src:
+        actual = hashlib.file_digest(src, "sha256").hexdigest()
 if actual != expected:
     raise RuntimeError(f"SHA256 mismatch for {{dest}}: expected {{expected}}, got {{actual}}")
+for p in parts:
+    p.unlink(missing_ok=True)
 print(f"[colab-vm] reassembled {{dest}} ({{dest.stat().st_size}} bytes, sha256={{actual[:12]}} OK)", flush=True)
 """.strip()
-        + "\n",
-        encoding="utf-8",
-    )
-    _run_cmd(
-        [*base_cmd, "exec", "-s", session_name, "--timeout", "120", "-f", str(reassemble_script)],
-        env=env,
-        timeout=180.0,
-    )
+            + "\n",
+            encoding="utf-8",
+        )
+        _run_cmd_with_retry(
+            [*base_cmd, "exec", "-s", session_name, "--timeout", "120", "-f", str(reassemble_script)],
+            env=env,
+            timeout=180.0,
+        )
+
+    # Validate a large upload as it goes. This limits the number of unverified
+    # files on the VM and detects corruption before uploading the entire archive.
+    batches = []
+    with ThreadPoolExecutor(max_workers=2) as pool, local_path.open("rb") as src:
+        for start in range(0, total_parts, UPLOAD_BATCH_PARTS):
+            indices = range(start, min(start + UPLOAD_BATCH_PARTS, total_parts))
+            list(pool.map(upload_part, indices))
+            if len(indices) == total_parts:
+                assemble(part_names, remote_path, expected_sha256)
+                return
+            batch = f"{remote_path}.batch{len(batches):04d}"
+            digest = hashlib.sha256()
+            for _ in indices:
+                digest.update(src.read(chunk_bytes))
+            assemble([part_names[i] for i in indices], batch, digest.hexdigest())
+            batches.append(batch)
+    assemble(batches, remote_path, expected_sha256)
 
 
 def _download_file_chunked(
@@ -490,11 +532,9 @@ print("ALLOY_DL_META:" + json.dumps({{"size": size, "sha256": h.hexdigest(), "pa
         + "\n",
         encoding="utf-8",
     )
-    proc = _run_cmd(
+    proc = _run_cmd_with_retry(
         [*base_cmd, "exec", "-s", session_name, "--timeout", "120", "-f", str(prep_script)],
         env=env,
-        capture=True,
-        check=True,
         timeout=180.0,
     )
     meta: dict[str, object] | None = None
@@ -541,75 +581,185 @@ print("ALLOY_DL_META:" + json.dumps({{"size": size, "sha256": h.hexdigest(), "pa
             f"from pathlib import Path\nfor p in {parts!r}:\n    Path(p).unlink(missing_ok=True)\n",
             encoding="utf-8",
         )
-        _run_cmd(
-            [*base_cmd, "exec", "-s", session_name, "--timeout", "60", "-f", str(cleanup_script)],
-            env=env,
-            check=False,
-        )
+        try:
+            _run_cmd(
+                [*base_cmd, "exec", "-s", session_name, "--timeout", "60", "-f", str(cleanup_script)],
+                env=env,
+                check=False,
+                timeout=90,
+            )
+        except subprocess.TimeoutExpired:
+            print("[colab-runner] Remote chunk cleanup timed out. Stopping the VM will remove the parts.")
 
-    actual_sha256 = _sha256_file(local_path)
+    actual_sha256 = file_sha256(local_path)
     if actual_sha256 != expected_sha256:
         raise RuntimeError(
             f"Downloaded file {local_path} SHA256 mismatch: expected {expected_sha256}, got {actual_sha256}"
         )
 
 
+def _launch_and_follow(
+    *,
+    base_cmd: list[str],
+    session_name: str,
+    script: str,
+    tmp_dir: Path,
+    env: dict[str, str],
+    idle_timeout: float,
+    save_progress: Callable[[], None] | None = None,
+) -> None:
+    """Run one worker and follow its output in bounded Colab cells.
+
+    A retry may reach Colab after training has already started. Use one
+    exclusive log per launch. The worker survives a dropped WebSocket and
+    records the exit code even if the trainer runs out of memory.
+    """
+    remote_log = f"/content/{tmp_dir.name}.log"
+    local_log = tmp_dir / "train.log"
+    marker = "ALLOY_TRAIN_EXIT="
+    worker = (
+        "import subprocess, sys\n"
+        f"code = subprocess.call([sys.executable, '-u', '-c', {script!r}])\n"
+        f"print('\\n{marker}' + str(code), flush=True)\n"
+    )
+    launcher = tmp_dir / "launch.py"
+    launch_code = f"""
+import subprocess, sys, time
+from pathlib import Path
+
+log = Path({remote_log!r})
+if not log.exists() and position == 0:
+    with log.open("x") as out:
+        subprocess.Popen([sys.executable, "-u", "-c", {worker!r}], stdout=out,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+with log.open("rb") as stream:
+    stream.seek(position)
+    for _ in range(wait_seconds):
+        if stream.read(1):
+            break
+        time.sleep(1)
+"""
+    download = [*base_cmd, "download", "-s", session_name, remote_log, str(local_log)]
+    position = 0
+    offset = 0
+    last_output = time.monotonic()
+    last_backup = None
+    pending_backup = False
+    errors = 0
+    print(f"[colab-runner] Following training output from {remote_log}", flush=True)
+    while True:
+        # A long silent cell can lose its WebSocket while the worker is
+        # still training. Keep each wait below a minute, even on long epochs.
+        wait_seconds = 45
+        if idle_timeout > 0:
+            remaining = idle_timeout - (time.monotonic() - last_output)
+            if remaining <= 0:
+                raise TimeoutError(f"No training output for {idle_timeout}s")
+            wait_seconds = min(wait_seconds, max(1, int(remaining)))
+        launcher.write_text(
+            f"position = {position}\nwait_seconds = {wait_seconds}\n" + launch_code, encoding="utf-8"
+        )
+        disconnected = False
+        try:
+            _run_cmd(
+                [*base_cmd, "exec", "-s", session_name, "--timeout", "75", "-f", str(launcher)],
+                env=env,
+                quiet=True,
+                timeout=105,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # The output remains available via the file API when exec disconnects.
+            disconnected = True
+            print("[colab-runner] Lost the kernel connection. Checking the training log.", file=sys.stderr)
+        try:
+            _run_cmd(download, env=env, quiet=True, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            errors += 1
+            if errors >= 5:
+                raise
+            time.sleep(15)
+        else:
+            errors = 0
+            position = local_log.stat().st_size
+            text = local_log.read_text(encoding="utf-8", errors="replace")
+            output, done, status = text.rpartition("\n" + marker)
+            if not done:
+                output = text
+            if len(output) > offset:
+                print(output[offset:], end="", flush=True)
+                pending_backup |= "*best*" in output[offset:]
+                offset = len(output)
+                last_output = time.monotonic()
+            elif disconnected and not done:
+                time.sleep(15)
+            # Colab can reclaim the VM before a long run finishes. Copy an
+            # improved checkpoint at most once every ten minutes while it runs.
+            if save_progress and pending_backup and not done:
+                if last_backup is None or time.monotonic() - last_backup >= 600:
+                    try:
+                        save_progress()
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                        print(f"[colab-runner] intermediate download failed: {exc}", file=sys.stderr)
+                    else:
+                        pending_backup = False
+                    last_backup = time.monotonic()
+            if done and status.endswith("\n"):
+                if int(status) != 0:
+                    raise RuntimeError(f"Colab training failed with exit code {status.strip()}")
+                return
+
+
 def build_train_cli_args(args: argparse.Namespace) -> list[str]:
-    train_args = [
-        "--backbone",
-        str(args.backbone),
-        "--head-type",
-        str(args.head_type),
-        "--resize-mode",
-        str(args.resize_mode),
-        "--epochs",
-        str(args.epochs),
-        "--freeze-backbone-epochs",
-        str(args.freeze_backbone_epochs),
-        "--batch-size",
-        str(args.batch_size),
-        "--lr",
-        str(args.lr),
-        "--weight-decay",
-        str(args.weight_decay),
-        "--label-smoothing",
-        str(args.label_smoothing),
-        "--ema-decay",
-        str(args.ema_decay),
-        "--mixup-alpha",
-        str(args.mixup_alpha),
-        "--cutmix-alpha",
-        str(args.cutmix_alpha),
-        "--hflip-prob",
-        str(args.hflip_prob),
-        "--sampler",
-        str(args.sampler),
-        "--seed",
-        str(args.seed),
-        "--opset",
-        str(args.opset),
-    ]
-    if args.head_lr is not None:
-        train_args.extend(["--head-lr", str(args.head_lr)])
-    if args.input_size:
-        train_args.extend(["--input-size", str(args.input_size)])
-    if args.interpolation:
-        train_args.extend(["--interpolation", str(args.interpolation)])
+    validate_replay_options(args)
+    train_args = []
+    for key in vars(training_options().parse_args([])):
+        value = getattr(args, key)
+        if value is not None:
+            train_args.extend(["--" + key.replace("_", "-"), REMOTE_INPUTS.get(key, str(value))])
     if args.extra_train_args:
         train_args.extend(shlex.split(args.extra_train_args))
+    if args.train_only and any(arg.split("=", 1)[0] == "--export-dir" for arg in train_args):
+        raise ValueError("--train-only cannot be combined with --export-dir")
     return train_args
+
+
+def _download_group(files: list[tuple[str, Path]], download: Callable[[str, Path], None]) -> None:
+    """Finish every transfer before replacing any part of an existing local bundle."""
+    with ExitStack() as cleanup:
+        staging: dict[Path, Path] = {}
+        for remote, dest in files:
+            if dest.is_dir():
+                raise IsADirectoryError(dest)
+            if dest.parent not in staging:
+                # The model cache and the training artifacts may live on different filesystems.
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                temp = tempfile.TemporaryDirectory(prefix=".alloy-download-", dir=dest.parent)
+                staging[dest.parent] = Path(cleanup.enter_context(temp))
+            staged = staging[dest.parent] / dest.name
+            download(remote, staged)
+            if not staged.is_file() or not staged.stat().st_size:
+                raise RuntimeError(f"Colab returned an empty or missing file: {remote}")
+        for _, dest in files:
+            (staging[dest.parent] / dest.name).replace(dest)
 
 
 def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
     dataset_bundle = Path(args.dataset_bundle).resolve()
     training_dir = Path(args.training_dir).resolve()
-    local_export_dir = Path(args.local_export_dir).resolve()
-    local_artifacts_dir = Path(args.local_artifacts_dir).resolve()
+    local_export_dir = Path(
+        args.local_export_dir or default_repo_root() / "data/ml/model-cache/game-classification" / args.model_name
+    ).resolve()
+    artifacts = "artifacts" if args.preset == "tiny" else f"{args.preset}-artifacts"
+    local_artifacts_dir = Path(args.local_artifacts_dir or default_repo_root() / "data/ml" / artifacts).resolve()
 
     if not args.dry_run and not dataset_bundle.is_file():
         raise FileNotFoundError(
             f"Dataset bundle not found at {dataset_bundle}. Build it with Part 1 first."
         )
+    inputs = {path: Path(getattr(args, key)) for key, path in REMOTE_INPUTS.items() if getattr(args, key)}
+    for local_path in inputs.values():
+        if not args.dry_run and not local_path.is_file():
+            raise FileNotFoundError(f"Training input not found: {local_path}")
 
     base_cmd = build_base_colab_cmd(
         args.colab_cmd,
@@ -623,23 +773,23 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
     remote_script_src = generate_remote_train_script(
         model_name=args.model_name,
         train_args=train_cli_args,
+        train_only=args.train_only,
     )
+    destinations = {"artifacts_dir": str(local_artifacts_dir)}
+    if not args.train_only:
+        destinations["export_dir"] = str(local_export_dir)
 
     if args.dry_run:
         print(f"[colab-runner] dry-run session={session_name} gpu_chain={gpu_chain}")
         print(f"[colab-runner] base_cmd={shlex.join(base_cmd)}")
         print(f"[colab-runner] dataset_bundle={dataset_bundle}")
         print(f"[colab-runner] training_dir={training_dir}")
-        print(f"[colab-runner] local_export_dir={local_export_dir}")
+        if not args.train_only:
+            print(f"[colab-runner] local_export_dir={local_export_dir}")
         print(f"[colab-runner] local_artifacts_dir={local_artifacts_dir}")
         print("[colab-runner] remote script preview:")
         print(remote_script_src)
-        return {
-            "session": session_name,
-            "gpu": gpu_chain[0],
-            "export_dir": str(local_export_dir),
-            "artifacts_dir": str(local_artifacts_dir),
-        }
+        return {"session": session_name, "gpu": gpu_chain[0], **destinations}
 
     session_created = False
     active_gpu = ""
@@ -647,9 +797,6 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
     with tempfile.TemporaryDirectory(prefix="alloy-colab-") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         code_tar = package_training_code(training_dir, tmp_dir / "training_code.tar.gz")
-        remote_script_path = tmp_dir / "run_alloy_train.py"
-        remote_script_path.write_text(remote_script_src, encoding="utf-8")
-
         try:
             # 1. Provision Colab session with GPU fallback chain.
             errors: list[str] = []
@@ -660,7 +807,7 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
                 if args.high_mem and gpu not in ("L4", "CPU"):
                     new_cmd.append("--high-mem")
 
-                proc = _run_cmd(new_cmd, env=env, capture=True, check=False)
+                proc = _run_cmd(new_cmd, env=env, check=False)
                 if proc.returncode == 0:
                     session_created = True
                     active_gpu = gpu
@@ -707,32 +854,59 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
                 env=env,
                 chunk_bytes=chunk_bytes,
             )
+            for remote_path, local_path in inputs.items():
+                _upload_file_chunked(
+                    base_cmd=base_cmd,
+                    session_name=session_name,
+                    local_path=local_path,
+                    remote_path=remote_path,
+                    tmp_dir=tmp_dir,
+                    env=env,
+                    chunk_bytes=chunk_bytes,
+                )
 
             # 3. Install required extra packages while reusing Colab's preinstalled CUDA PyTorch.
-            _run_cmd(
+            _run_cmd_with_retry(
                 [*base_cmd, "install", "-s", session_name, *COLAB_EXTRA_PACKAGES],
                 env=env,
             )
 
-            # 4. Run training + calibration + evaluation + ONNX export with live log streaming.
-            _run_cmd(
-                [
-                    *base_cmd,
-                    "exec",
-                    "-s",
-                    session_name,
-                    "--timeout",
-                    str(args.exec_timeout),
-                    "-f",
-                    str(remote_script_path),
-                ],
+            def download(remote: str, dest: Path) -> None:
+                _download_file_chunked(
+                    base_cmd=base_cmd,
+                    session_name=session_name,
+                    remote_path=remote,
+                    local_path=dest,
+                    tmp_dir=tmp_dir,
+                    env=env,
+                    chunk_bytes=chunk_bytes if dest.suffix in (".pt", ".onnx") else 0,
+                )
+
+            def save_progress() -> None:
+                checkpoints = [
+                    (f"/content/artifacts/{name}", local_artifacts_dir / name) for name in ("best.pt", "metrics.jsonl")
+                ]
+                _download_group(checkpoints, download)
+
+            # 4. Follow a single training run, even if a kernel connection drops.
+            _launch_and_follow(
+                base_cmd=base_cmd,
+                session_name=session_name,
+                script=remote_script_src,
+                tmp_dir=tmp_dir,
                 env=env,
+                idle_timeout=args.exec_timeout,
+                save_progress=save_progress if args.download_checkpoint else None,
             )
 
-            # 5. Download trained model bundle and evaluation artifacts.
-            local_export_dir.mkdir(parents=True, exist_ok=True)
+            # 5. Keep experimental runs independent of calibration and test data.
             local_artifacts_dir.mkdir(parents=True, exist_ok=True)
+            if args.train_only:
+                save_progress()
+                print(f"[colab-runner] downloaded checkpoint and metrics to {local_artifacts_dir}", flush=True)
+                return {"session": session_name, "gpu": active_gpu, **destinations}
 
+            local_export_dir.mkdir(parents=True, exist_ok=True)
             remote_export_dir = f"/content/export/{args.model_name}"
             downloads: list[tuple[str, Path]] = [
                 (f"{remote_export_dir}/model.onnx", local_export_dir / "model.onnx"),
@@ -745,29 +919,14 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
             if args.download_checkpoint:
                 downloads.append(("/content/artifacts/best.pt", local_artifacts_dir / "best.pt"))
 
-            for remote_path, local_path in downloads:
-                is_large_artifact = local_path.suffix in (".onnx", ".pt", ".tar")
-                _download_file_chunked(
-                    base_cmd=base_cmd,
-                    session_name=session_name,
-                    remote_path=remote_path,
-                    local_path=local_path,
-                    tmp_dir=tmp_dir,
-                    env=env,
-                    chunk_bytes=chunk_bytes if is_large_artifact else 0,
-                )
+            _download_group(downloads, download)
 
             print(
                 f"[colab-runner] downloaded model bundle to {local_export_dir} "
                 f"and artifacts to {local_artifacts_dir}",
                 flush=True,
             )
-            return {
-                "session": session_name,
-                "gpu": active_gpu,
-                "export_dir": str(local_export_dir),
-                "artifacts_dir": str(local_artifacts_dir),
-            }
+            return {"session": session_name, "gpu": active_gpu, **destinations}
         finally:
             if session_created:
                 if args.keep_session:
@@ -781,7 +940,6 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
                     stop_proc = _run_cmd(
                         [*base_cmd, "stop", "-s", session_name],
                         env=env,
-                        capture=True,
                         check=False,
                         timeout=60.0,
                     )
@@ -796,8 +954,10 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     repo_root = default_repo_root()
-    parser = argparse.ArgumentParser(
-        description="Run Alloy game classifier training, calibration, and ONNX export on Google Colab GPU."
+    parser = TrainingParser(
+        description="Run Alloy game classifier training, calibration, and ONNX export on Google Colab GPU.",
+        parents=[training_options()],
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--colab-cmd",
@@ -821,8 +981,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--exec-timeout",
         type=float,
-        default=0.0,
-        help="Colab exec idle-output timeout in seconds (0 disables idle timeout during training).",
+        default=1800.0,
+        help="Stop after this many seconds without training output (0 disables the idle timeout).",
     )
     parser.add_argument(
         "--dataset-bundle",
@@ -837,7 +997,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model-name",
         default=DEFAULT_MODEL_NAME,
-        help="Model bundle name (default: alloy-game-v1).",
+        help="Model bundle name. Tiny uses alloy-game-v1. Nano and Full append -nano and -full respectively.",
     )
     parser.add_argument(
         "--local-export-dir",
@@ -846,10 +1006,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--local-artifacts-dir",
-        default=str(repo_root / "data/ml/artifacts"),
-        help="Local destination for evaluation_report.json, evaluation_summary.md, metrics.jsonl.",
+        help="Override the preset's checkpoint and report directory under data/ml.",
     )
-    parser.add_argument("--download-checkpoint", action="store_true", help="Also download best.pt from Colab.")
+    parser.add_argument(
+        "--download-checkpoint", action="store_true", help="Save best.pt during training and after export."
+    )
+    parser.add_argument(
+        "--train-only", action="store_true",
+        help="Skip test evaluation and export. Download best.pt and metrics.jsonl for model selection.",
+    )
     parser.add_argument(
         "--chunk-mb",
         type=int,
@@ -858,26 +1023,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--dry-run", action="store_true", help="Print plan and remote script without calling Colab.")
 
-    # Training hyperparameters forwarded to alloy_train.train
-    parser.add_argument("--backbone", default=DEFAULT_BACKBONE)
-    parser.add_argument("--head-type", default="cosine", choices=("cosine", "linear"))
-    parser.add_argument("--resize-mode", default="direct", choices=("direct", "letterbox"))
-    parser.add_argument("--input-size", default=None)
-    parser.add_argument("--interpolation", default=None, choices=("bicubic", "bilinear"))
-    parser.add_argument("--epochs", type=int, default=20)
-    parser.add_argument("--freeze-backbone-epochs", type=int, default=1)
-    parser.add_argument("--batch-size", type=int, default=64)
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--head-lr", type=float, default=None)
-    parser.add_argument("--weight-decay", type=float, default=0.05)
-    parser.add_argument("--label-smoothing", type=float, default=0.1)
-    parser.add_argument("--ema-decay", type=float, default=0.999)
-    parser.add_argument("--mixup-alpha", type=float, default=0.2)
-    parser.add_argument("--cutmix-alpha", type=float, default=0.2)
-    parser.add_argument("--hflip-prob", type=float, default=0.0)
-    parser.add_argument("--sampler", default="random", choices=("random", "weighted"))
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--opset", type=int, default=18, choices=(17, 18))
     parser.add_argument(
         "--extra-train-args",
         default="",
@@ -888,10 +1033,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
-    if args.local_export_dir is None:
-        args.local_export_dir = str(
-            default_repo_root() / "data/ml/model-cache/game-classification" / args.model_name
-        )
     run_colab_training(args)
 
 
