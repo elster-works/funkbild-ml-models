@@ -6,16 +6,19 @@ import hashlib
 import json
 import tarfile
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
+from alloy_dataset import config
+from alloy_dataset.catalog import exclusion_reason
 from alloy_dataset.config import PipelineConfig
 from alloy_dataset.dedup import _popcount_uint64
 from alloy_dataset.hygiene import compute_phash
-from alloy_dataset.models import DatasetCatalog, ManifestRecord
+from alloy_dataset.models import DatasetCatalog, GameSpec, ManifestRecord
 
 
 @dataclass
@@ -40,38 +43,57 @@ def _read_jsonl(path: Path) -> list[ManifestRecord]:
     return records
 
 
+def _candidate_groups(hashes: np.ndarray, max_hamming: int) -> Iterator[np.ndarray]:
+    """Every pair within d bits shares at least one of d+1 disjoint bands."""
+    # Sorting pays off on large datasets. Very narrow bands have too many collisions.
+    if len(hashes) < 8192 or not 3 <= max_hamming <= 8:
+        yield np.arange(len(hashes))
+        return
+    bands = max_hamming + 1
+    for band in range(bands):
+        start = 64 * band // bands
+        end = 64 * (band + 1) // bands
+        keys = (hashes >> start) & ((1 << (end - start)) - 1)
+        order = np.argsort(keys, kind="stable")
+        ordered = keys[order]
+        boundaries = np.flatnonzero(ordered[1:] != ordered[:-1]) + 1
+        for group in np.split(order, boundaries):
+            if len(group) > 1:
+                yield group
+
+
 def _check_global_phash_leakage(
     hashes: np.ndarray,
     rel_paths: list[str],
     max_hamming: int,
     block_size: int = 1024,
 ) -> list[tuple[str, str, int]]:
-    """Exact all-pairs Hamming distance check over uint64 pHashes in memory-bounded blocks."""
-    n = len(hashes)
+    """Check exact 64-bit distances in bounded blocks. Report up to 20 distinct pairs."""
     violations: list[tuple[str, str, int]] = []
-    for i in range(0, n, block_size):
-        hi = hashes[i : i + block_size]
-        # Compare block i against all blocks j >= i
-        for j in range(i, n, block_size):
-            hj = hashes[j : j + block_size]
-            xor_mat = hi[:, None] ^ hj[None, :]
-            dist_mat = _popcount_uint64(xor_mat)
-            if i == j:
-                # Ignore diagonal and lower triangle
-                tri_i, tri_j = np.triu_indices(len(hi), k=1)
-                hits = np.where(dist_mat[tri_i, tri_j] <= max_hamming)[0]
-                for idx in hits[:20]:
-                    a = i + int(tri_i[idx])
-                    b = j + int(tri_j[idx])
-                    violations.append((rel_paths[a], rel_paths[b], int(dist_mat[tri_i[idx], tri_j[idx]])))
-            else:
-                rows, cols = np.where(dist_mat <= max_hamming)
+    seen: set[tuple[int, int]] = set()
+    for indices in _candidate_groups(hashes, max_hamming):
+        group = hashes[indices]
+        for i in range(0, len(group), block_size):
+            hi = group[i : i + block_size]
+            for j in range(i, len(group), block_size):
+                hj = group[j : j + block_size]
+                dist = _popcount_uint64(hi[:, None] ^ hj[None, :])
+                if i == j:
+                    np.fill_diagonal(dist, 65)
+                if int(dist.min()) > max_hamming:
+                    continue
+                matches = dist <= max_hamming
+                if i == j:
+                    matches = np.triu(matches, k=1)
+                rows, cols = np.nonzero(matches)
                 for r, c in zip(rows[:20], cols[:20], strict=True):
-                    a = i + int(r)
-                    b = j + int(c)
-                    violations.append((rel_paths[a], rel_paths[b], int(dist_mat[r, c])))
-            if len(violations) >= 20:
-                return violations
+                    a, b = int(indices[i + r]), int(indices[j + c])
+                    if (a, b) in seen:
+                        continue
+                    seen.add((a, b))
+                    violations.append((rel_paths[a], rel_paths[b], int(dist[r, c])))
+                    if len(violations) == 20:
+                        return violations
     return violations
 
 
@@ -81,6 +103,7 @@ def verify_dataset(
     cfg: PipelineConfig | None = None,
     *,
     enforce_scale_bounds: bool = True,
+    base_dataset: Path | None = None,
 ) -> VerificationReport:
     """Verify every schema, image, leakage, balance, and tar bundle invariant."""
     cfg = cfg or PipelineConfig.default()
@@ -124,6 +147,15 @@ def verify_dataset(
 
     class_by_slug = {c.slug: c for c in catalog.classes}
     ood_by_slug = {g.slug: g for g in catalog.ood_games}
+    grid_ids: set[int] = set()
+    for game in (*catalog.classes, *catalog.ood_games):
+        spec = GameSpec(game.slug, game.name, game.steam_appid, tuple(getattr(game, "aliases", ())))
+        if reason := exclusion_reason(spec):
+            errors.append(f"Excluded catalog entry '{game.slug}': {reason}")
+        if game.steamgriddb_id is not None:
+            if game.steamgriddb_id in grid_ids:
+                errors.append(f"Duplicate SteamGridDB ID: {game.steamgriddb_id}")
+            grid_ids.add(game.steamgriddb_id)
     if len(class_by_slug) != len(catalog.classes):
         errors.append("Duplicate slugs found in catalog.classes")
     if len(ood_by_slug) != len(catalog.ood_games):
@@ -134,9 +166,9 @@ def verify_dataset(
 
     # Validate stats.json parses cleanly
     try:
-        json.loads(stats_path.read_text(encoding="utf-8"))
+        stats = json.loads(stats_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        errors.append(f"Invalid stats.json: {exc}")
+        return VerificationReport(ok=False, errors=[f"Invalid stats.json: {exc}"])
 
     # 2. Load manifest and splits
     try:
@@ -165,6 +197,25 @@ def verify_dataset(
             if rec.split != split_name:
                 errors.append(f"Record {rec.id} in splits/{split_name}.jsonl has split='{rec.split}'")
 
+    # Class indices can move as new titles are inserted. Every previously known
+    # image, uploader and split assignment must survive an expansion unchanged.
+    retained: Counter[str] = Counter()
+    if base_dataset is not None:
+        by_id = {r.id: r for r in manifest_records}
+        try:
+            for previous in _read_jsonl(base_dataset / "manifest.jsonl"):
+                if previous.split == "ood":
+                    continue  # Previously unknown games can now be supported.
+                current = by_id.get(previous.id)
+                if current is None or current != previous.model_copy(
+                    update={"class_index": current.class_index, "name": current.name}
+                ):
+                    errors.append(f"Missing or reassigned base {previous.split} image: {previous.rel_path}")
+                else:
+                    retained[previous.split] += 1
+        except (OSError, ValueError) as exc:
+            errors.append(f"Cannot check base dataset: {exc}")
+
     # 3. Validate every image on disk + collect hashes and group IDs
     seen_rel_paths: set[str] = set()
     seen_sha256: dict[str, str] = {}
@@ -177,25 +228,40 @@ def verify_dataset(
         lambda: {"train": set(), "val": set(), "test": set()}
     )
     ood_counts: Counter[str] = Counter()
+    uploader_counts: Counter[tuple[str, str]] = Counter()
 
     for rec in manifest_records:
+        if rec.id in config.NON_GAME_FRAME_IDS:
+            errors.append(f"Excluded non-game frame in {rec.split}: {rec.id}")
+        root = "ood_images" if rec.split == "ood" else "images"
+        if rec.rel_path != f"{root}/{rec.slug}/{rec.id}.jpg":
+            errors.append(f"Image path does not match slug and ID: {rec.rel_path}")
+            continue
         if rec.rel_path in seen_rel_paths:
             errors.append(f"Duplicate rel_path in manifest: {rec.rel_path}")
             continue
         seen_rel_paths.add(rec.rel_path)
 
+        if rec.source in {"steam_community", "twitch", "medal"}:
+            cap = cfg.max_per_author_ood if rec.split == "ood" else cfg.max_per_author_train
+            group = (rec.slug, rec.group_id)
+            uploader_counts[group] += 1
+            if uploader_counts[group] == cap + 1:
+                errors.append(f"Uploader cap exceeded for {group}: maximum {cap}")
+        if rec.source == "steam_store" and rec.split != "train":
+            errors.append(f"Store screenshot in {rec.split}: {rec.rel_path}")
+
         if rec.split == "ood":
             if rec.class_index != -1:
                 errors.append(f"OOD record {rec.id} has class_index={rec.class_index}, expected -1")
-            if not rec.rel_path.startswith("ood_images/"):
-                errors.append(f"OOD record {rec.id} rel_path must start with ood_images/: {rec.rel_path}")
             if rec.slug not in ood_by_slug:
                 errors.append(f"OOD record {rec.id} references unknown slug '{rec.slug}'")
             else:
                 ood_counts[rec.slug] += 1
+                game = ood_by_slug[rec.slug]
+                if rec.name != game.name or rec.steam_appid != game.steam_appid:
+                    errors.append(f"OOD record {rec.id} title or Steam AppID differs from catalog")
         else:
-            if not rec.rel_path.startswith("images/"):
-                errors.append(f"Train/eval record {rec.id} rel_path must start with images/: {rec.rel_path}")
             if rec.slug not in class_by_slug:
                 errors.append(f"Record {rec.id} references unknown class slug '{rec.slug}'")
             else:
@@ -204,6 +270,8 @@ def verify_dataset(
                     errors.append(f"Record {rec.id} class_index={rec.class_index} != catalog index={c.index}")
                 if rec.name != c.name:
                     errors.append(f"Record {rec.id} name='{rec.name}' != catalog name='{c.name}'")
+                if rec.steam_appid != c.steam_appid:
+                    errors.append(f"Record {rec.id} Steam AppID differs from catalog")
                 class_split_counts[rec.slug][rec.split] += 1
                 class_source_counts[rec.slug][rec.source] += 1
                 class_split_groups[rec.slug][rec.split].add(rec.group_id)
@@ -215,6 +283,8 @@ def verify_dataset(
 
         raw = img_path.read_bytes()
         sha256 = hashlib.sha256(raw).hexdigest()
+        if rec.id != sha256[:16]:
+            errors.append(f"Image ID differs from saved JPEG SHA-256: {rec.rel_path}")
         if sha256 in seen_sha256:
             errors.append(f"Duplicate SHA-256 on disk: {rec.rel_path} == {seen_sha256[sha256]}")
         else:
@@ -288,6 +358,8 @@ def verify_dataset(
             )
         if enforce_scale_bounds and total < cfg.min_per_class:
             errors.append(f"Class '{c.slug}' has only {total} images (minimum: {cfg.min_per_class})")
+        if enforce_scale_bounds and total > cfg.max_per_class:
+            errors.append(f"Class '{c.slug}' has {total} images (maximum: {cfg.max_per_class})")
 
         g_train = class_split_groups[c.slug]["train"]
         g_val = class_split_groups[c.slug]["val"]
@@ -305,6 +377,8 @@ def verify_dataset(
             errors.append(f"catalog.json OOD count mismatch for '{g.slug}': catalog={g.count} vs manifest={cnt}")
         if enforce_scale_bounds and cnt < cfg.min_per_ood:
             errors.append(f"OOD game '{g.slug}' has only {cnt} images (minimum: {cfg.min_per_ood})")
+        if enforce_scale_bounds and cnt > cfg.max_per_ood:
+            errors.append(f"OOD game '{g.slug}' has {cnt} images (maximum: {cfg.max_per_ood})")
 
     if enforce_scale_bounds:
         if not (cfg.min_classes <= len(catalog.classes) <= cfg.max_classes):
@@ -323,9 +397,7 @@ def verify_dataset(
             errors.append(f"Missing dataset bundle tar archive: {bundle_path}")
         else:
             try:
-                with tarfile.open(bundle_path, mode="r") as tf:
-                    members = {m.name for m in tf.getmembers() if m.isfile()}
-                expected_members = {
+                metadata = {
                     "catalog.json",
                     "manifest.jsonl",
                     "stats.json",
@@ -333,8 +405,35 @@ def verify_dataset(
                     "splits/val.jsonl",
                     "splits/test.jsonl",
                     "splits/ood.jsonl",
-                    *seen_rel_paths,
                 }
+                expected_members = metadata | seen_rel_paths
+                members: set[str] = set()
+                with tarfile.open(bundle_path, mode="r") as tf:
+                    for member in tf:
+                        name = member.name
+                        if not member.isfile() or name in members:
+                            errors.append(f"Duplicate or non-file tar member: {name}")
+                            continue
+                        members.add(name)
+                        if name not in expected_members:
+                            continue
+                        with tf.extractfile(member) as content:
+                            if name == "stats.json":
+                                # The final archive size is recorded on disk after packing.
+                                packed = json.load(content)
+                                packed.pop("bundle", None)
+                                same = packed == {k: v for k, v in stats.items() if k != "bundle"}
+                            elif name in metadata:
+                                with (dataset_dir / name).open("rb") as source:
+                                    same = (
+                                        hashlib.file_digest(content, "sha256").digest()
+                                        == hashlib.file_digest(source, "sha256").digest()
+                                    )
+                            else:
+                                digest = hashlib.file_digest(content, "sha256").hexdigest()
+                                same = seen_sha256.get(digest) == name
+                        if not same:
+                            errors.append(f"Archive content differs from verified dataset: {name}")
                 missing = expected_members - members
                 extra = members - expected_members
                 if missing:
@@ -366,4 +465,6 @@ def verify_dataset(
         "phash_violations": len(phash_violations),
         "bundle": bundle_info,
     }
+    if base_dataset is not None:
+        summary["retained_base_splits"] = dict(retained)
     return VerificationReport(ok=len(errors) == 0, errors=errors, warnings=warnings, summary=summary)

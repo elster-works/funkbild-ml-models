@@ -7,8 +7,7 @@ import io
 from dataclasses import dataclass
 
 import imagehash
-import numpy as np
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 
 from alloy_dataset.config import PipelineConfig
 from alloy_dataset.models import ProcessedImage, RawCandidate
@@ -31,6 +30,19 @@ def compute_phash(img: Image.Image) -> tuple[str, int]:
     return hex_str, int(hex_str, 16)
 
 
+def _has_sparse_playfield(gray: Image.Image, non_black_ratio: float) -> bool:
+    """Keep high-contrast play on a black background, as in rhythm games."""
+    if non_black_ratio < 0.04 or ImageStat.Stat(gray).stddev[0] < 20:
+        return False
+    # A corner watermark or a loading bar can have high contrast on its own.
+    # Require bright detail across both axes in at least a quarter of the grid.
+    thumb = gray.resize((192, 108), Image.Resampling.BOX)
+    bright = thumb.point(lambda value: 255 if value > 64 else 0)
+    grid = bright.resize((8, 6), Image.Resampling.BOX)
+    cells = [i for i, value in enumerate(grid.tobytes()) if value >= 4]
+    return len(cells) >= 12 and len({i % 8 for i in cells}) >= 5 and len({i // 8 for i in cells}) >= 4
+
+
 def process_raw_image(
     raw_bytes: bytes,
     candidate: RawCandidate,
@@ -46,8 +58,6 @@ def process_raw_image(
             img = ImageOps.exif_transpose(opened)
             if img.mode != "RGB":
                 img = img.convert("RGB")
-            else:
-                img = img.copy()
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         return HygieneOutcome(ok=False, rejection_reason="corrupt_image")
 
@@ -59,13 +69,13 @@ def process_raw_image(
     if pre_ratio < cfg.min_aspect_ratio or pre_ratio > cfg.max_aspect_ratio:
         return HygieneOutcome(ok=False, rejection_reason="bad_aspect_ratio")
 
-    # Reject blank, near-solid, or all-black fade/loading frames
-    arr = np.asarray(img, dtype=np.float32)
-    if float(arr.std()) < cfg.min_pixel_std:
+    # Test variation within each channel. Flat colors can have high variance
+    # across RGB values. Histograms avoid expanding 4K images to float arrays.
+    if max(ImageStat.Stat(img).stddev) < cfg.min_pixel_std:
         return HygieneOutcome(ok=False, rejection_reason="low_variance_blank")
-    luminance = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
-    non_black_ratio = float((luminance > 10.0).mean())
-    if non_black_ratio < cfg.min_non_black_ratio:
+    gray = img.convert("L")
+    non_black_ratio = sum(gray.histogram()[11:]) / (pre_w * pre_h)
+    if non_black_ratio < cfg.min_non_black_ratio and not _has_sparse_playfield(gray, non_black_ratio):
         return HygieneOutcome(ok=False, rejection_reason="low_variance_blank")
 
     # Resize to longest side <= max_post_long_side (preserving aspect ratio, LANCZOS),

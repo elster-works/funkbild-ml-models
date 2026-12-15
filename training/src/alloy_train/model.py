@@ -11,11 +11,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from alloy_train.recipe import DEFAULT_BACKBONE
 from alloy_train.schema import InterpolationMode
 
 HeadType = Literal["cosine", "linear"]
-
-DEFAULT_BACKBONE = "convnext_small.fb_in22k_ft_in1k"
 
 # Compatibility aliases for common tag spellings that differ slightly in timm's registry.
 BACKBONE_ALIASES: dict[str, str] = {
@@ -174,7 +173,11 @@ class GameClassifier(nn.Module):
             drop_path_rate=self.drop_path_rate,
             img_size=img_size,
         )
-        embedding_dim = getattr(self.backbone, "num_features", None)
+        # A few timm classifiers (notably MobileNetV4) project the last spatial
+        # features before pooling. num_classes=0 returns that projected vector.
+        embedding_dim = getattr(self.backbone, "head_hidden_size", None) or getattr(
+            self.backbone, "num_features", None
+        )
         if not isinstance(embedding_dim, int) or embedding_dim <= 0:
             raise RuntimeError(
                 f"Unable to determine embedding_dim from timm backbone {self.backbone_name!r}"

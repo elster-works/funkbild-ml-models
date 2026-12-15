@@ -19,6 +19,7 @@ dependencies = [
 [project.scripts]
 alloy-train = "alloy_train.train:main"
 alloy-eval = "alloy_train.evaluate:main"
+alloy-benchmark = "alloy_train.benchmark:main"
 alloy-export-onnx = "alloy_train.export_onnx:main"
 alloy-colab = "alloy_train.colab_runner:main"
 

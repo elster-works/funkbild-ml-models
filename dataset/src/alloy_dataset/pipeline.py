@@ -8,7 +8,7 @@ import logging
 import shutil
 import statistics
 import time
-from collections import Counter
+from collections import Counter, deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +16,7 @@ from tqdm import tqdm
 
 from alloy_dataset.bundle import pack_dataset_bundle
 from alloy_dataset.catalog import SteamAppInfo, resolve_candidate_catalog
-from alloy_dataset.config import DOCUMENTED_EXCLUDED_NON_STEAM, PipelineConfig
+from alloy_dataset.config import PipelineConfig
 from alloy_dataset.dedup import GlobalDeduplicator
 from alloy_dataset.hygiene import process_raw_image
 from alloy_dataset.models import (
@@ -28,9 +28,12 @@ from alloy_dataset.models import (
     ProcessedImage,
     RawCandidate,
 )
+from alloy_dataset.reuse import prepare_progress, restore_game_progress, save_game_progress, stage_base_images
 from alloy_dataset.scrapers.http import PoliteHttpClient
+from alloy_dataset.scrapers.medal import collect_medal_candidates
 from alloy_dataset.scrapers.non_steam import collect_non_steam_candidates
 from alloy_dataset.scrapers.steam import collect_steam_candidates
+from alloy_dataset.scrapers.twitch import collect_twitch_candidates
 from alloy_dataset.split import split_class_grouped
 
 logger = logging.getLogger(__name__)
@@ -57,14 +60,48 @@ async def _collect_candidates_for_spec(
     spec: GameSpec,
     steam_info: SteamAppInfo | None,
     cfg: PipelineConfig,
-    sem: asyncio.Semaphore,
-) -> tuple[str, list[RawCandidate], int]:
-    async with sem:
-        if spec.steam_appid is not None:
-            cands, skipped = await collect_steam_candidates(http, spec, steam_info, cfg)
-        else:
-            cands, skipped = await collect_non_steam_candidates(http, spec, cfg)
-    return spec.slug, cands, skipped
+    prior: list[ProcessedImage],
+) -> tuple[list[RawCandidate], int]:
+    target = cfg.target_per_ood if spec.is_ood else cfg.target_per_class
+    needed = target - len(prior)
+    if needed <= 0 or (cfg.only_new_games and prior):
+        return [], 0
+    # Let a new source fill a previous snapshot before querying the old feeds.
+    # On a fresh build, reserve space for both player clips and screenshots.
+    prior_groups = {item.group_id for item in prior}
+    desired = int(needed * 1.25)
+    twitch: list[RawCandidate] = []
+    skipped = 0
+    if spec.twitch_id:
+        limit = desired
+        if spec.steam_appid or spec.medal_slug:
+            limit = min(limit, target // (4 if spec.steam_appid else 2))
+        twitch, skipped = await collect_twitch_candidates(
+            http, spec, cfg, limit=limit, excluded_groups=prior_groups
+        )
+        if len(twitch) >= desired:
+            return twitch, skipped
+
+    cands: list[RawCandidate] = []
+    other_skipped = 0
+    if spec.steam_appid is not None:
+        cands, other_skipped = await collect_steam_candidates(http, spec, steam_info, cfg)
+    elif spec.non_steam_source and not prior:
+        cands, other_skipped = await collect_non_steam_candidates(http, spec, cfg)
+    elif not (spec.medal_slug or spec.twitch_id or spec.non_steam_source):
+        raise ValueError(f"No screenshot source for {spec.slug}")
+    # New samples must come from other uploaders, including for old test groups.
+    skipped += other_skipped
+    cands = [c for c in cands if c.group_id not in prior_groups]
+    if spec.medal_slug:
+        # Give gameplay clips a guaranteed share and fill gaps for sparse Steam grids.
+        limit = min(desired, max(target // 3, desired - len(twitch) - len(cands)))
+        clips, clip_skipped = await collect_medal_candidates(
+            http, spec, cfg, limit=limit, excluded_groups=prior_groups
+        )
+        skipped += clip_skipped
+        cands = clips + cands
+    return twitch + cands, skipped
 
 
 async def _process_game_candidates(
@@ -75,26 +112,27 @@ async def _process_game_candidates(
     staging_dir: Path,
     cfg: PipelineConfig,
     rejections: Counter[str],
+    prior: list[ProcessedImage],
 ) -> list[ProcessedImage]:
     """Download, validate, and globally deduplicate images for a single game."""
     target = cfg.target_per_ood if spec.is_ood else cfg.target_per_class
-    accepted: list[ProcessedImage] = []
+    accepted = list(prior)
     game_stage = staging_dir / ("ood" if spec.is_ood else "train") / spec.slug
     game_stage.mkdir(parents=True, exist_ok=True)
 
-    # Process candidates in bounded waves so we stop promptly once target clean images are reached
-    batch_size = max(cfg.download_concurrency * 2, 32)
+    # Keep requests in flight when one host is slow. Always register images in
+    # catalog order so network timing cannot decide which duplicate survives.
+    pending = deque()
     idx = 0
-    while idx < len(candidates) and len(accepted) < target:
-        remaining_needed = target - len(accepted)
-        wave_len = min(len(candidates) - idx, max(batch_size, int(remaining_needed * 1.25) + 4))
-        wave = candidates[idx : idx + wave_len]
-        idx += wave_len
-
-        results = await asyncio.gather(*(_download_and_process_one(http, c, cfg) for c in wave))
-        for proc_img, err_reason in results:
-            if len(accepted) >= target:
+    async with asyncio.TaskGroup() as downloads:
+        while len(accepted) < target:
+            window = min(3 * cfg.download_concurrency, target - len(accepted) + 3)
+            while idx < len(candidates) and len(pending) < window:
+                pending.append(downloads.create_task(_download_and_process_one(http, candidates[idx], cfg)))
+                idx += 1
+            if not pending:
                 break
+            proc_img, err_reason = await pending.popleft()
             if err_reason is not None or proc_img is None:
                 rejections[err_reason or "download_error"] += 1
                 continue
@@ -108,6 +146,8 @@ async def _process_game_candidates(
             out_file.write_bytes(proc_img.jpeg_bytes)
             proc_img.jpeg_bytes = b""
             accepted.append(proc_img)
+        for task in pending:
+            task.cancel()
 
     return accepted
 
@@ -123,26 +163,34 @@ async def run_dataset_pipeline(
     cfg: PipelineConfig,
     *,
     pack_bundle: bool = True,
+    base_dataset: Path | None = None,
+    resume: bool = False,
     limit_train_games: int | None = None,
     limit_ood_games: int | None = None,
 ) -> dict[str, object]:
     """Execute the full dataset build pipeline and return summary stats."""
     t0 = time.monotonic()
+    if cfg.only_new_games and not base_dataset:
+        raise ValueError("Collecting only new games requires a base dataset")
+    if base_dataset:
+        base_dir, output_dir = base_dataset.resolve(), cfg.dataset_dir.resolve()
+        if base_dir.is_relative_to(output_dir) or output_dir.is_relative_to(base_dir):
+            raise ValueError("Base and output dataset directories must differ and cannot be nested")
     cfg.dataset_dir.mkdir(parents=True, exist_ok=True)
     staging_dir = cfg.dataset_dir / "_staging"
-    if staging_dir.exists():
+    if staging_dir.exists() and not resume:
         shutil.rmtree(staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     rejections: Counter[str] = Counter()
-    excluded_candidates: list[dict[str, object]] = list(DOCUMENTED_EXCLUDED_NON_STEAM)
+    excluded_candidates: list[dict[str, object]] = []
     dedup = GlobalDeduplicator(max_hamming=cfg.phash_max_hamming)
 
     kept_train: dict[str, tuple[GameSpec, list[ProcessedImage]]] = {}
     kept_ood: dict[str, tuple[GameSpec, list[ProcessedImage]]] = {}
 
     async with PoliteHttpClient(cfg) as http:
-        logger.info("Resolving catalog via live Steam Charts + Steam Store appdetails...")
+        logger.info("Resolving candidate games and Steam Store metadata...")
         train_specs, ood_specs, steam_info, catalog_excluded = await resolve_candidate_catalog(http, cfg)
         excluded_candidates.extend(catalog_excluded)
 
@@ -151,107 +199,68 @@ async def run_dataset_pipeline(
         if limit_ood_games is not None:
             ood_specs = ood_specs[:limit_ood_games]
 
+        all_specs = [*train_specs, *ood_specs]
+        progress = prepare_progress(staging_dir, cfg, all_specs, base_dataset, resume)
+        base = stage_base_images(base_dataset, staging_dir, all_specs, dedup) if base_dataset else {}
         logger.info(
-            "Phase 1: discovering candidate URLs for %d training classes and %d OOD games...",
+            "Collecting %d classes and %d OOD games, keeping %d images from the previous snapshot",
             len(train_specs),
             len(ood_specs),
-        )
-        all_specs = [*train_specs, *ood_specs]
-        disc_sem = asyncio.Semaphore(cfg.html_concurrency)
-        disc_results = await asyncio.gather(
-            *(
-                _collect_candidates_for_spec(
-                    http,
-                    spec,
-                    steam_info.get(spec.steam_appid) if spec.steam_appid is not None else None,
-                    cfg,
-                    disc_sem,
-                )
-                for spec in all_specs
-            )
-        )
-        candidates_by_slug: dict[str, list[RawCandidate]] = {}
-        total_cands = 0
-        for slug, cands, cap_skipped in disc_results:
-            candidates_by_slug[slug] = cands
-            total_cands += len(cands)
-            if cap_skipped:
-                rejections["author_cap"] += cap_skipped
-        logger.info(
-            "Phase 1 complete in %.1fs: %d candidate URLs across %d games",
-            time.monotonic() - t0,
-            total_cands,
-            len(all_specs),
+            dedup.count,
         )
 
-        # Phase 2: download, hygiene filter, and globally deduplicate in deterministic game order
-        logger.info(
-            "Phase 2: downloading & cleaning (target=%d/class, min=%d/class, target=%d/ood)...",
-            cfg.target_per_class,
-            cfg.min_per_class,
-            cfg.target_per_ood,
-        )
+        # Discover pages ahead of the download loop. Only the ordered consumer registers
+        # images so network timing cannot decide which class keeps a near-duplicate.
+        # Keep the lookahead bounded. CDN links can expire during a long collection.
+        async with asyncio.TaskGroup() as tasks:
+            discoveries = {}
 
-        def exclude(spec: GameSpec, reason: str) -> None:
-            kind = "OOD game" if spec.is_ood else "training class"
-            logger.warning("Dropping %s '%s': %s", kind, spec.slug, reason)
-            excluded_candidates.append(
-                {"slug": spec.slug, "name": spec.name, "steam_appid": spec.steam_appid, "reason": reason}
-            )
+            def discover(spec: GameSpec) -> None:
+                if not (progress / f"{spec.slug}.json").exists():
+                    discoveries[spec.slug] = tasks.create_task(
+                        _collect_candidates_for_spec(
+                            http,
+                            spec,
+                            steam_info.get(spec.steam_appid) if spec.steam_appid else None,
+                            cfg,
+                            base.get(spec.slug, []),
+                        )
+                    )
 
-        train_bar = tqdm(train_specs, desc="Training classes", unit="game")
-        for idx_g, spec in enumerate(train_bar, start=1):
-            train_bar.set_postfix_str(spec.slug)
-            imgs = await _process_game_candidates(
-                http, spec, candidates_by_slug.get(spec.slug, []), dedup, staging_dir, cfg, rejections
-            )
-            if idx_g % 10 == 0 or idx_g == len(train_specs):
-                logger.info(
-                    "Train progress %d/%d (%s: %d kept, global unique=%d)",
-                    idx_g,
-                    len(train_specs),
-                    spec.slug,
-                    len(imgs),
-                    dedup.count,
-                )
-            if len(imgs) < cfg.min_per_class:
-                reason = (
-                    f"Only {len(imgs)} clean deduplicated gameplay images collected "
-                    f"(minimum required: {cfg.min_per_class})"
-                )
-                exclude(spec, reason)
-                continue
-            unique_groups = {x.group_id for x in imgs}
-            if len(unique_groups) < 3:
-                reason = f"Only {len(unique_groups)} distinct group_ids (need >= 3 for grouped split)"
-                exclude(spec, reason)
-                continue
-            kept_train[spec.slug] = (spec, imgs[: cfg.max_per_class])
-
-        # 2b. Process all OOD games (deduplicated against all training images AND each other)
-        ood_bar = tqdm(ood_specs, desc="OOD games", unit="game")
-        for idx_o, spec in enumerate(ood_bar, start=1):
-            ood_bar.set_postfix_str(spec.slug)
-            imgs = await _process_game_candidates(
-                http, spec, candidates_by_slug.get(spec.slug, []), dedup, staging_dir, cfg, rejections
-            )
-            if idx_o % 5 == 0 or idx_o == len(ood_specs):
-                logger.info(
-                    "OOD progress %d/%d (%s: %d kept, global unique=%d)",
-                    idx_o,
-                    len(ood_specs),
-                    spec.slug,
-                    len(imgs),
-                    dedup.count,
-                )
-            if len(imgs) < cfg.min_per_ood:
-                reason = (
-                    f"Only {len(imgs)} clean deduplicated OOD images collected "
-                    f"(minimum required: {cfg.min_per_ood})"
-                )
-                exclude(spec, reason)
-                continue
-            kept_ood[spec.slug] = (spec, imgs[: cfg.max_per_ood])
+            for spec in all_specs[: cfg.html_concurrency]:
+                discover(spec)
+            for index, spec in enumerate(tqdm(all_specs, desc="Games", unit="game")):
+                next_index = index + cfg.html_concurrency
+                if next_index < len(all_specs):
+                    discover(all_specs[next_index])
+                checkpoint = progress / f"{spec.slug}.json"
+                prior = base.get(spec.slug, [])
+                if checkpoint.exists():
+                    fresh, game_rejections = restore_game_progress(checkpoint, spec, dedup)
+                    imgs = prior + fresh
+                else:
+                    cands, skipped = await discoveries.pop(spec.slug)
+                    game_rejections = Counter(author_cap=skipped)
+                    imgs = await _process_game_candidates(
+                        http, spec, cands, dedup, staging_dir, cfg, game_rejections, prior
+                    )
+                    save_game_progress(checkpoint, imgs[len(prior) :], game_rejections)
+                rejections.update(game_rejections)
+                minimum = cfg.min_per_ood if spec.is_ood else cfg.min_per_class
+                reason = None
+                if len(imgs) < minimum:
+                    reason = f"Only {len(imgs)} clean deduplicated images (minimum required: {minimum})"
+                elif not spec.is_ood and len({x.group_id for x in imgs}) < 3:
+                    reason = "Fewer than three distinct groups for train/val/test"
+                if reason:
+                    logger.warning("Dropping %s: %s", spec.slug, reason)
+                    excluded_candidates.append(
+                        {"slug": spec.slug, "name": spec.name, "steam_appid": spec.steam_appid, "reason": reason}
+                    )
+                    continue
+                kept = kept_ood if spec.is_ood else kept_train
+                kept[spec.slug] = (spec, imgs)
+                logger.info("%s: %d images (%s)", spec.slug, len(imgs), dict(Counter(x.source for x in imgs)))
 
     # Clean final output directories so no stale images survive across runs
     images_root = cfg.dataset_dir / "images"
@@ -289,9 +298,16 @@ async def run_dataset_pipeline(
             src_counts[item.source] += 1
             source_totals[item.source] += 1
             staged_path = staging_dir / "train" / slug / f"{item.id}.jpg"
-            shutil.move(str(staged_path), str(class_dir / f"{item.id}.jpg"))
+            (class_dir / staged_path.name).hardlink_to(staged_path)
 
-        grouped_splits = split_class_grouped(imgs, slug, cfg)
+        prior = base.get(slug, [])
+        fresh = imgs[len(prior) :]
+        if len({item.group_id for item in fresh}) >= 3:
+            grouped_splits = split_class_grouped(fresh, slug, cfg)
+        else:
+            grouped_splits = {"train": fresh, "val": [], "test": []}
+        for item in prior:
+            grouped_splits[item.split].append(item)
         for split_name in ("train", "val", "test"):
             for item in grouped_splits[split_name]:
                 split_records[split_name].append(
@@ -317,6 +333,7 @@ async def run_dataset_pipeline(
                 slug=spec.slug,
                 name=spec.name,
                 steam_appid=spec.steam_appid,
+                steamgriddb_id=spec.steamgriddb_id,
                 aliases=list(spec.aliases),
                 source_counts=dict(sorted(src_counts.items())),
             )
@@ -340,7 +357,7 @@ async def run_dataset_pipeline(
             item.rel_path = f"ood_images/{slug}/{item.id}.jpg"
             source_totals[item.source] += 1
             staged_path = staging_dir / "ood" / slug / f"{item.id}.jpg"
-            shutil.move(str(staged_path), str(ood_dir / f"{item.id}.jpg"))
+            (ood_dir / staged_path.name).hardlink_to(staged_path)
             split_records["ood"].append(
                 ManifestRecord(
                     id=item.id,
@@ -362,13 +379,11 @@ async def run_dataset_pipeline(
                 slug=spec.slug,
                 name=spec.name,
                 steam_appid=spec.steam_appid,
+                steamgriddb_id=spec.steamgriddb_id,
                 count=len(imgs),
             )
         )
         per_ood_stats[slug] = len(imgs)
-
-    # Remove staging directory completely
-    shutil.rmtree(staging_dir, ignore_errors=True)
 
     # Write catalog.json
     catalog = DatasetCatalog(
@@ -397,6 +412,7 @@ async def run_dataset_pipeline(
         "bad_aspect_ratio": rejections.get("bad_aspect_ratio", 0),
         "too_small_post_resize": rejections.get("too_small_post_resize", 0),
         "low_variance_blank": rejections.get("low_variance_blank", 0),
+        "non_game_frame": rejections.get("non_game_frame", 0),
         "duplicate_sha256": rejections.get("duplicate_sha256", 0),
         "duplicate_phash": rejections.get("duplicate_phash", 0),
         "author_cap": rejections.get("author_cap", 0),
@@ -434,6 +450,9 @@ async def run_dataset_pipeline(
         "rejections": rejection_dict,
         "excluded_candidates": excluded_candidates,
         "config": {
+            "steam_top": cfg.steam_top,
+            "base_images": sum(len(items) for items in base.values()),
+            "only_new_games": cfg.only_new_games,
             "target_per_class": cfg.target_per_class,
             "min_per_class": cfg.min_per_class,
             "max_per_class": cfg.max_per_class,
@@ -462,4 +481,5 @@ async def run_dataset_pipeline(
         }
         (cfg.dataset_dir / "stats.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
 
+    shutil.rmtree(staging_dir)
     return stats

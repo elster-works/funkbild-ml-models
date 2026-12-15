@@ -5,22 +5,25 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import onnx
-import onnxruntime as ort
 import torch
+from onnxscript import FLOAT, opset18, optimizer
 
 from alloy_train.evaluate import load_checkpoint_model
 from alloy_train.model import GameClassifier
+from alloy_train.ort_profile import cpu_session
 from alloy_train.schema import (
     DEFAULT_MODEL_NAME,
     SCHEMA_VERSION,
     ModelBundleConfig,
     ModelMetricsSummary,
+    file_sha256,
     load_catalog,
     utc_now_iso,
     write_json,
@@ -36,6 +39,7 @@ class ParityCheckBatchResult:
     logits_max_abs_diff: float
     embedding_max_abs_diff: float
     embedding_max_norm_err: float
+    same_frame_max_abs_diff: float
 
 
 @dataclass(frozen=True)
@@ -83,13 +87,26 @@ def _estimate_model_bytes(onnx_path: Path) -> int:
     return total
 
 
+def _exact_gelu(self: FLOAT, approximate: str = "none") -> FLOAT:
+    """Keep x * (1 + erf(x / sqrt(2))) together so ORT can fuse the preceding bias."""
+    if approximate != "none":
+        raise ValueError("This translation requires an exact GELU")
+    op = opset18
+    return op.Mul(op.Mul(self, op.Add(op.Erf(op.Div(self, 2.0**0.5)), 1.0)), 0.5)
+
+
 def _export_with_dynamo(
     model: GameClassifier,
     dummy_input: torch.Tensor,
     onnx_path: Path,
     opset_version: int,
+    *,
+    compact: bool,
 ) -> None:
     batch_dim = torch.export.Dim("batch", min=1)
+    translations = {}
+    if model.backbone_name.startswith("convnext_"):
+        translations[torch.ops.aten.gelu.default] = _exact_gelu
     torch.onnx.export(
         model,
         (dummy_input,),
@@ -99,6 +116,10 @@ def _export_with_dynamo(
         dynamic_shapes={"pixel_values": {0: batch_dim}},
         opset_version=max(opset_version, 18),
         dynamo=True,
+        verbose=False,
+        custom_translation_table=translations,
+        # Packing needs the original named projections, before transposition or BN folding.
+        optimize=not compact,
         external_data=False,
     )
 
@@ -108,6 +129,8 @@ def _export_with_legacy(
     dummy_input: torch.Tensor,
     onnx_path: Path,
     opset_version: int,
+    *,
+    fold_constants: bool = True,
 ) -> None:
     torch.onnx.export(
         model,
@@ -121,9 +144,88 @@ def _export_with_legacy(
             "embedding": {0: "batch"},
         },
         opset_version=min(max(opset_version, 17), 18),
-        do_constant_folding=True,
+        do_constant_folding=fold_constants,
         dynamo=False,
     )
+
+
+def _pack_weights(onnx_path: Path, checkpoint: dict[str, Any], *, dynamo: bool) -> int:
+    """Reproduce the checkpoint's compact representation without any new rounding.
+
+    Store linear projections in the layout consumed by MatMul. This avoids
+    expanding a float32 matrix just to transpose it when opening the model.
+    Leave convolutions in their native layout for runtime constant folding.
+    """
+    graph_model = onnx.load(onnx_path)
+    graph = graph_model.graph
+    decoders = []
+    scales = checkpoint.get("weight_scales", {})
+    constants = []
+    uses = Counter(name for node in graph.node for name in node.input)
+    uses.update(output.name for output in graph.output)
+    transposes = {
+        node.input[0]: node.output[0]
+        for node in graph.node
+        if node.op_type == "Transpose"
+        and uses[node.input[0]] == 1
+        and all(list(attr.ints) == [1, 0] for attr in node.attribute if attr.name == "perm")
+    }
+    folded = set()
+    for tensor in graph.initializer:
+        if tensor.data_type != onnx.TensorProto.FLOAT or len(tensor.dims) < 2:
+            continue
+        values = onnx.numpy_helper.to_array(tensor)
+        if values.size < 512:
+            continue
+        name = tensor.name
+        if name in scales:
+            codes = checkpoint["model_state_dict"][name].numpy()
+            scale = scales[name].numpy()
+            if not np.array_equal(codes.astype(np.float32) * scale, values):
+                raise RuntimeError(f"Exported projection differs from calibrated weights: {name}")
+            if codes.ndim == 2 and name in transposes:
+                # Input channels are rows after transposition. Use the same
+                # per-channel scales as the calibrated checkpoint.
+                tensor.CopyFrom(onnx.numpy_helper.from_array(codes.T, name=f"{name}.int8"))
+                constants.append(onnx.numpy_helper.from_array(scale.reshape(-1), name=f"{name}.scale"))
+                decoders.append(
+                    onnx.helper.make_node(
+                        "DequantizeLinear", [tensor.name, f"{name}.scale"], [transposes[name]], axis=0
+                    )
+                )
+                folded.add(transposes[name])
+                continue
+            tensor.CopyFrom(onnx.numpy_helper.from_array(codes, name=f"{name}.int8"))
+            constants.append(onnx.numpy_helper.from_array(scale, name=f"{name}.scale"))
+            decoders.append(onnx.helper.make_node("Cast", [tensor.name], [f"{name}.cast"], to=onnx.TensorProto.FLOAT))
+            decoders.append(onnx.helper.make_node("Mul", [f"{name}.cast", f"{name}.scale"], [name]))
+            continue
+        with np.errstate(over="ignore"):
+            half = values.astype(np.float16)
+        if not np.array_equal(half.astype(np.float32), values):
+            continue
+        tensor.CopyFrom(onnx.numpy_helper.from_array(half, name=f"{name}.fp16"))
+        decoders.append(onnx.helper.make_node("Cast", [tensor.name], [name], to=onnx.TensorProto.FLOAT))
+    if not decoders:
+        raise RuntimeError("Compact checkpoint produced no packable weights")
+    # Producers must precede their consumers in the serialized graph.
+    nodes = [node for node in graph.node if not (node.op_type == "Transpose" and node.output[0] in folded)]
+    del graph.node[:]
+    graph.initializer.extend(constants)
+    graph.node.extend([*decoders, *nodes])
+    if dynamo:
+        # Drop source paths and stack traces. Fold small shape expressions only,
+        # leaving the packed parameters for the inference runtime to decode.
+        for item in [
+            graph_model, graph, *graph.node, *graph.initializer, *graph.value_info, *graph.input, *graph.output,
+        ]:
+            item.ClearField("metadata_props")
+        graph_model = optimizer.optimize(graph_model, input_size_limit=128, output_size_limit=1024)
+    if scales and not any(t.data_type == onnx.TensorProto.INT8 for t in graph_model.graph.initializer):
+        raise RuntimeError("Export folded all packed projections back to float32")
+    onnx.checker.check_model(graph_model)
+    onnx.save_model(graph_model, onnx_path)
+    return onnx_path.stat().st_size
 
 
 def _consolidate_single_file_onnx(onnx_path: Path) -> tuple[bool, int]:
@@ -157,13 +259,7 @@ def _verify_onnx_contract_and_parity(
     benchmark_runs: int = 8,
 ) -> tuple[list[ParityCheckBatchResult], float, float]:
     """Verify ONNX graph I/O names, dynamic batch parity vs PyTorch, and measure CPU latency."""
-    sess_opts = ort.SessionOptions()
-    sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    session = ort.InferenceSession(
-        str(onnx_path),
-        sess_options=sess_opts,
-        providers=["CPUExecutionProvider"],
-    )
+    session = cpu_session(onnx_path)
 
     input_meta = session.get_inputs()
     output_meta = session.get_outputs()
@@ -178,9 +274,13 @@ def _verify_onnx_contract_and_parity(
     rng = np.random.default_rng(12345)
     model.eval()
 
+    # Alloy pools per-frame logits. Changing the other frames in a clip must
+    # not change the prediction or embedding of the first frame.
+    frames = rng.standard_normal((8, 3, height, width), dtype=np.float32)
     parity_results: list[ParityCheckBatchResult] = []
-    for batch_size in (1, 4):
-        sample_np = rng.standard_normal((batch_size, 3, height, width), dtype=np.float32)
+    first_frame = None
+    for batch_size in (1, 4, 8):
+        sample_np = frames[:batch_size]
         with torch.no_grad():
             pt_logits_t, pt_emb_t = model(torch.from_numpy(sample_np))
         pt_logits = pt_logits_t.cpu().numpy()
@@ -204,6 +304,8 @@ def _verify_onnx_contract_and_parity(
         emb_norms = np.linalg.norm(ort_emb, axis=-1)
         norm_err = float(np.max(np.abs(emb_norms - 1.0)))
 
+        if not np.isfinite([logits_diff, emb_diff, norm_err]).all():
+            raise RuntimeError(f"Non-finite ONNX or PyTorch output for batch={batch_size}")
         if logits_diff >= tolerance or emb_diff >= tolerance:
             raise RuntimeError(
                 f"ONNX parity check failed for batch={batch_size}: "
@@ -215,12 +317,20 @@ def _verify_onnx_contract_and_parity(
                 f"ONNX embedding L2 norm check failed for batch={batch_size}: max_norm_err={norm_err:.6f}"
             )
 
+        frame = np.concatenate((ort_logits[0], ort_emb[0]))
+        if first_frame is None:
+            first_frame = frame
+        frame_diff = float(np.max(np.abs(frame - first_frame)))
+        if frame_diff >= tolerance:
+            raise RuntimeError(f"ONNX prediction depends on other frames in batch={batch_size}: {frame_diff:.6f}")
+
         parity_results.append(
             ParityCheckBatchResult(
                 batch_size=batch_size,
                 logits_max_abs_diff=logits_diff,
                 embedding_max_abs_diff=emb_diff,
                 embedding_max_norm_err=norm_err,
+                same_frame_max_abs_diff=frame_diff,
             )
         )
 
@@ -228,10 +338,10 @@ def _verify_onnx_contract_and_parity(
         x = rng.standard_normal((batch_size, 3, height, width), dtype=np.float32)
         # Warmup
         for _ in range(2):
-            session.run(["logits", "embedding"], {"pixel_values": x})
+            session.run(["logits"], {"pixel_values": x})
         t0 = time.perf_counter()
         for _ in range(max(1, benchmark_runs)):
-            session.run(["logits", "embedding"], {"pixel_values": x})
+            session.run(["logits"], {"pixel_values": x})
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return elapsed_ms / max(1, benchmark_runs)
 
@@ -259,6 +369,7 @@ def export_model_bundle(
 
     catalog = load_catalog(Path(data_dir) / "catalog.json")
     model, ckpt, preprocess = load_checkpoint_model(checkpoint_path, torch.device("cpu"))
+    catalog.validate_checkpoint(ckpt)
     model.eval()
 
     report_dict: dict[str, Any] | None = None
@@ -266,6 +377,14 @@ def export_model_bundle(
         report_dict = json.loads(Path(evaluation_report).read_text(encoding="utf-8"))
     elif isinstance(evaluation_report, dict):
         report_dict = evaluation_report
+    if report_dict is not None:
+        # A stale calibration can look plausible even for a different run of the same model.
+        if "checkpoint_sha256" in report_dict and report_dict["checkpoint_sha256"] != file_sha256(checkpoint_path):
+            raise ValueError("Evaluation report was produced with a different checkpoint")
+        if "per_class" in report_dict:
+            ordered = sorted(report_dict["per_class"], key=lambda item: item["index"])
+            if [entry["slug"] for entry in ordered] != catalog.class_slugs:
+                raise ValueError("Evaluation report labels do not match catalog.json")
 
     width, height = preprocess.input_size
     # Batch size 2 avoids specialization of batch dim=1 during torch.export tracing.
@@ -273,34 +392,29 @@ def export_model_bundle(
     onnx_path = out_dir / "model.onnx"
     _cleanup_external_data_sidecars(onnx_path)
 
-    exporter_used = ""
-    actual_opset = opset
+    compact = ckpt.get("weight_storage") in {"fp16", "int8"}
 
-    if exporter == "dynamo":
-        _export_with_dynamo(model, dummy_input, onnx_path, opset)
-        exporter_used = "dynamo"
-        actual_opset = max(opset, 18)
-    elif exporter == "legacy":
-        _export_with_legacy(model, dummy_input, onnx_path, opset)
-        exporter_used = "legacy"
-        actual_opset = min(max(opset, 17), 18)
-    else:
-        try:
-            _export_with_dynamo(model, dummy_input, onnx_path, opset)
-            exporter_used = "dynamo"
-            actual_opset = max(opset, 18)
-        except Exception as dynamo_err:
-            print(
-                f"[export] dynamo ONNX export failed ({type(dynamo_err).__name__}: {dynamo_err}); "
-                "falling back to legacy opset 17 exporter",
-                flush=True,
-            )
-            _cleanup_external_data_sidecars(onnx_path)
-            _export_with_legacy(model, dummy_input, onnx_path, 17)
-            exporter_used = "legacy"
-            actual_opset = 17
+    def write_model(dynamo: bool) -> tuple[str, int, bool, int]:
+        if dynamo:
+            _export_with_dynamo(model, dummy_input, onnx_path, opset, compact=compact)
+            version = max(opset, 18)
+        else:
+            _export_with_legacy(model, dummy_input, onnx_path, opset, fold_constants=not compact)
+            version = min(max(opset, 17), 18)
+        single_file, size = _consolidate_single_file_onnx(onnx_path)
+        if compact and single_file:
+            size = _pack_weights(onnx_path, ckpt, dynamo=dynamo)
+        return "dynamo" if dynamo else "legacy", version, single_file, size
 
-    is_single_file, model_size_bytes = _consolidate_single_file_onnx(onnx_path)
+    use_dynamo = exporter == "dynamo" or (exporter == "auto" and opset >= 18)
+    try:
+        exporter_used, actual_opset, is_single_file, model_size_bytes = write_model(use_dynamo)
+    except Exception as exc:
+        if exporter != "auto" or not use_dynamo:
+            raise
+        print(f"[export] Dynamo export failed ({exc}). Trying the legacy exporter.", flush=True)
+        _cleanup_external_data_sidecars(onnx_path)
+        exporter_used, actual_opset, is_single_file, model_size_bytes = write_model(False)
 
     if verify:
         parity_batches, latency_b1, latency_b4 = _verify_onnx_contract_and_parity(
@@ -325,11 +439,7 @@ def export_model_bundle(
             test_top1=float(report_dict["test_single_frame"]["top1"]),
             test_top5=float(report_dict["test_single_frame"]["top5"]),
             test_macro_f1=float(report_dict["test_single_frame"]["macro_f1"]),
-            ood_auroc=(
-                None
-                if report_dict["ood"].get("energy_auroc") is None
-                else float(report_dict["ood"]["energy_auroc"])
-            ),
+            ood_auroc=report_dict.get("ood_test", {}).get("energy_auroc"),
         )
     else:
         temperature = 1.0

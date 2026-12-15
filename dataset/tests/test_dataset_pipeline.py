@@ -8,8 +8,9 @@ import tarfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from alloy_dataset import config
 from alloy_dataset.bundle import pack_dataset_bundle
 from alloy_dataset.catalog import is_denylisted_steam_app
 from alloy_dataset.config import PipelineConfig
@@ -18,7 +19,7 @@ from alloy_dataset.hygiene import process_raw_image
 from alloy_dataset.models import CatalogClass, CatalogOodGame, DatasetCatalog, ManifestRecord, RawCandidate
 from alloy_dataset.scrapers.steam import parse_steam_homecontent_cards
 from alloy_dataset.split import split_class_grouped
-from alloy_dataset.verify import verify_dataset
+from alloy_dataset.verify import _check_global_phash_leakage, verify_dataset
 
 
 def _make_textured_image(
@@ -62,6 +63,36 @@ def _cand(slug: str = "counter-strike-2", group_id: str = "author_1", is_ood: bo
     )
 
 
+def test_phash_verifier_matches_all_pairs_across_blocks() -> None:
+    hashes = [0, 0x3F, 0x7F, 0xFFFFFFFFFFFFFFFF, 0x1234567890ABCDEF, 0, 0xFFFFFFFFFFFFFFFE]
+    paths = [f"image-{i}" for i in range(len(hashes))]
+    expected = []
+    for i, first in enumerate(hashes):
+        for j in range(i + 1, len(hashes)):
+            distance = (first ^ hashes[j]).bit_count()
+            if distance <= 6:
+                expected.append((paths[i], paths[j], distance))
+    for size in (1, 3, 10):
+        hits = _check_global_phash_leakage(np.array(hashes, dtype=np.uint64), paths, 6, block_size=size)
+        assert sorted(hits) == expected
+
+
+def test_large_phash_check_finds_every_single_matching_band_and_reports_each_pair_once() -> None:
+    hashes = np.random.default_rng(42).integers(0, 2**64, size=8192, dtype=np.uint64)
+    paths = [f"image-{i}" for i in range(len(hashes))]
+    # One differing bit per band except for one equal band, including the final 10-bit band.
+    expected = []
+    bits = [1 << (64 * j // 7) for j in range(7)]
+    for i, equal in enumerate(bits):
+        hashes[-1 - i] = hashes[i] ^ np.uint64(sum(bits) - equal)
+        expected.append((paths[i], paths[-1 - i], 6))
+    hashes[-8] = hashes[7]
+    expected.append((paths[7], paths[-8], 0))
+    hashes[-9] = hashes[8] ^ np.uint64(127)  # Seven differences in just the low band.
+    actual = _check_global_phash_leakage(hashes, paths, 6, block_size=16)
+    assert sorted(actual) == sorted(expected)
+
+
 def test_denylist_filters_utilities_and_non_games() -> None:
     assert is_denylisted_steam_app(431960, "Wallpaper Engine", "game") is not None
     assert is_denylisted_steam_app(993090, "Lossless Scaling", "game") is not None
@@ -90,14 +121,51 @@ def test_hygiene_accepts_clean_and_rejects_bad_images(tmp_path: Path) -> None:
     small = _make_textured_image(300, 170, seed=2)
     assert process_raw_image(small, _cand(), cfg).rejection_reason == "too_small_pre_resize"
 
-    # 4. Vertical portrait aspect ratio (< 0.8) rejected
+    # 4. Portrait phone captures work. Extremely narrow strips still fail.
     tall = _make_textured_image(400, 900, seed=3)
-    assert process_raw_image(tall, _cand(), cfg).rejection_reason == "bad_aspect_ratio"
+    assert process_raw_image(tall, _cand(), cfg).ok
+    strip = _make_textured_image(400, 1100, seed=4)
+    assert process_raw_image(strip, _cand(), cfg).rejection_reason == "bad_aspect_ratio"
 
     # 5. All-black / blank frame rejected
     blank_buf = io.BytesIO()
     Image.new("RGB", (640, 360), color=(4, 4, 4)).save(blank_buf, format="PNG")
     assert process_raw_image(blank_buf.getvalue(), _cand(), cfg).rejection_reason == "low_variance_blank"
+
+
+def test_dark_playfields_pass_but_loading_screens_and_flat_colors_fail(tmp_path: Path) -> None:
+    def accepted(image: Image.Image) -> bool:
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return process_raw_image(buf.getvalue(), _cand(), PipelineConfig.default(tmp_path)).ok
+
+    assert not accepted(Image.new("RGB", (640, 360), "red"))
+    loading = Image.new("RGB", (640, 360), "black")
+    ImageDraw.Draw(loading).rectangle((48, 295, 592, 320), fill="white")
+    assert not accepted(loading)
+    corner = Image.new("RGB", (640, 360), "black")
+    ImageDraw.Draw(corner).rectangle((480, 250, 640, 360), fill="white")
+    assert not accepted(corner)
+    play = Image.new("RGB", (640, 360), "black")
+    draw = ImageDraw.Draw(play)
+    for x in range(80, 600, 160):
+        for y in range(60, 350, 110):
+            draw.ellipse((x - 30, y - 30, x + 30, y + 30), outline="white", width=6)
+    assert accepted(play)
+
+
+def test_reviewed_non_game_frame_cannot_return_under_another_title(tmp_path, monkeypatch) -> None:
+    cfg = PipelineConfig.default(tmp_path)
+    raw = _make_textured_image(640, 360, seed=81)
+    image = process_raw_image(raw, _cand(), cfg).image
+    assert image is not None
+    monkeypatch.setattr(config, "NON_GAME_FRAME_IDS", frozenset([image.id]))
+    dedup = GlobalDeduplicator()
+    for candidate in (_cand(), _cand("other-title"), _cand("unknown", is_ood=True)):
+        repeat = process_raw_image(raw, candidate, cfg).image
+        assert repeat is not None
+        assert dedup.try_add(repeat) == "non_game_frame"
+    assert dedup.count == 0
 
 
 def test_global_deduplicator_catches_exact_and_near_duplicates(tmp_path: Path) -> None:
@@ -179,7 +247,7 @@ def test_steam_html_parser_extracts_screenshot_cards_and_author() -> None:
     assert "letterbox=false" in cards[0].image_url
 
 
-def test_verify_and_bundle_end_to_end(tmp_path: Path) -> None:
+def test_verify_and_bundle_end_to_end(tmp_path: Path, monkeypatch) -> None:
     ds_dir = tmp_path / "dataset"
     bundle_path = tmp_path / "dataset_bundle.tar"
     cfg = PipelineConfig(repo_root=tmp_path, dataset_dir=ds_dir, bundle_path=bundle_path)
@@ -287,7 +355,190 @@ def test_verify_and_bundle_end_to_end(tmp_path: Path) -> None:
     with tarfile.open(bundle_path, "r") as tf:
         assert "catalog.json" in tf.getnames()
         assert "splits/ood.jsonl" in tf.getnames()
+        assert all(m.mtime == 0 and not m.uname and not m.gname for m in tf)
+    original = bundle_path.read_bytes()
+    (ds_dir / "catalog.json").touch()
+    pack_dataset_bundle(ds_dir, bundle_path)
+    assert bundle_path.read_bytes() == original
 
     report = verify_dataset(ds_dir, bundle_path, cfg, enforce_scale_bounds=False)
     assert report.ok, f"Unexpected verification errors: {report.errors}"
     assert report.summary["phash_violations"] == 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config, "NON_GAME_FRAME_IDS", frozenset([all_records[0].id]))
+        report = verify_dataset(ds_dir, cfg=cfg, enforce_scale_bounds=False)
+        assert not report.ok
+        assert any("Excluded non-game frame" in error for error in report.errors)
+
+    # A stale or corrupted archive can have exactly the right member names.
+    with tarfile.open(bundle_path) as tf:
+        image = next(member for member in tf if member.name.endswith(".jpg"))
+    with bundle_path.open("r+b") as output:
+        output.seek(image.offset_data)
+        output.write(b"corrupt")
+    report = verify_dataset(ds_dir, bundle_path, cfg, enforce_scale_bounds=False)
+    assert not report.ok
+    assert any("Archive content differs" in error for error in report.errors)
+
+    catalog.classes[0].steamgriddb_id = 5363838
+    catalog.ood_games[0].steamgriddb_id = 5363838
+    catalog.ood_games[0].name = "Just Chatting"
+    (ds_dir / "catalog.json").write_text(catalog.model_dump_json(), encoding="utf-8")
+    report = verify_dataset(ds_dir, cfg=cfg, enforce_scale_bounds=False)
+    assert not report.ok
+    assert any("Duplicate SteamGridDB ID" in error for error in report.errors)
+    assert any("Excluded catalog entry" in error for error in report.errors)
+
+
+def test_downloads_refill_in_order_and_stop_at_target(tmp_path, monkeypatch) -> None:
+    import asyncio
+    from collections import Counter
+    from dataclasses import replace
+
+    from alloy_dataset import pipeline
+    from alloy_dataset.models import GameSpec
+
+    spec = GameSpec("counter-strike-2", "Counter-Strike 2", 730)
+    cfg = replace(PipelineConfig.default(tmp_path), download_concurrency=2, target_per_class=6)
+    candidates = [_cand(group_id=str(i)) for i in range(20)]
+    images = [_make_textured_image(400, 225, seed=i) for i in range(7)]
+    first_duplicate = asyncio.Event()
+    refilled = asyncio.Event()
+    started = set()
+    rejected = Counter()
+
+    async def download(http, candidate, config):
+        i = int(candidate.group_id)
+        started.add(i)
+        if i == 0:
+            await first_duplicate.wait()
+        if i == 1:
+            first_duplicate.set()
+        if i == 5:
+            # A slow download should not block the next request.
+            await refilled.wait()
+        if i == 6:
+            refilled.set()
+        if i >= 7:
+            await asyncio.Event().wait()  # Speculative requests must be cancelled.
+        result = process_raw_image(images[0 if i == 1 else i], candidate, config)
+        return result.image, result.rejection_reason
+
+    monkeypatch.setattr(pipeline, "_download_and_process_one", download)
+
+    async def collect():
+        return await asyncio.wait_for(
+            pipeline._process_game_candidates(
+                None, spec, candidates, GlobalDeduplicator(), tmp_path, cfg, rejected, []
+            ),
+            timeout=3,
+        )
+
+    accepted = asyncio.run(collect())
+    assert [item.group_id for item in accepted] == ["0", "2", "3", "4", "5", "6"]
+    assert rejected == {"duplicate_sha256": 1}
+    assert max(started) <= 9
+
+
+def test_extend_dataset_preserves_old_splits_and_registers_prior_images(tmp_path, monkeypatch) -> None:
+    """An earlier test frame must never become training data, even under another label."""
+    import asyncio
+    from dataclasses import replace
+
+    import pytest
+
+    from alloy_dataset import pipeline
+    from alloy_dataset.models import GameSpec
+
+    base = tmp_path / "v1"
+    cfg = replace(
+        PipelineConfig.default(tmp_path),
+        dataset_dir=base,
+        min_per_class=3,
+        target_per_class=6,
+        min_classes=1,
+        min_ood_games=0,
+    )
+    old = GameSpec("old", "Old", 111)
+    new = GameSpec("another", "Another", 222, steamgriddb_id=333)
+    specs = [old]
+    images = {str(i): _make_textured_image(320, 180, 4000 + i) for i in range(20)}
+
+    async def resolve(_http, _cfg):
+        return specs, [], {}, []
+
+    async def discover(_http, spec, _info, _cfg):
+        def card(index: int, group: int) -> RawCandidate:
+            return RawCandidate(
+                spec.slug, spec.name, spec.steam_appid, False, "steam_community", f"author_{group}", str(index)
+            )
+
+        if spec is new:
+            return [card(0, 100)] + [card(i, i) for i in range(13, 20)], 0
+        return [card(i, i) for i in range(6)] + [card(6, 1)] + [card(i, i) for i in range(7, 13)], 0
+
+    async def download(_self, url, **_kwargs):
+        return images[url]
+
+    monkeypatch.setattr(pipeline, "resolve_candidate_catalog", resolve)
+    monkeypatch.setattr(pipeline, "collect_steam_candidates", discover)
+    monkeypatch.setattr(pipeline.PoliteHttpClient, "get_bytes", download)
+    asyncio.run(pipeline.run_dataset_pipeline(cfg, pack_bundle=False))
+
+    def manifest(folder: Path) -> list[ManifestRecord]:
+        return [
+            ManifestRecord.model_validate_json(line)
+            for line in (folder / "manifest.jsonl").read_text().splitlines()
+        ]
+
+    old_rows = manifest(base)
+    assert len(old_rows) == 6
+    specs.insert(0, new)
+    expanded = replace(cfg, dataset_dir=tmp_path / "v2", target_per_class=12)
+    process = pipeline._process_game_candidates
+    processed = []
+
+    async def interrupt_once(http, spec, *args):
+        processed.append(spec.slug)
+        if len(processed) == 2:
+            raise RuntimeError("interrupted during second game")
+        return await process(http, spec, *args)
+
+    monkeypatch.setattr(pipeline, "_process_game_candidates", interrupt_once)
+    with pytest.raises(ExceptionGroup) as error:
+        asyncio.run(pipeline.run_dataset_pipeline(expanded, base_dataset=base))
+    assert str(error.value.exceptions[0]) == "interrupted during second game"
+    with pytest.raises(ValueError, match="matching collection"):
+        changed = replace(expanded, target_per_class=14)
+        asyncio.run(pipeline.run_dataset_pipeline(changed, base_dataset=base, resume=True))
+    stats = asyncio.run(pipeline.run_dataset_pipeline(expanded, base_dataset=base, resume=True))
+    assert processed == ["another", "old", "old"]
+    assert not (expanded.dataset_dir / "_staging").exists()
+    assert stats["rejections"]["duplicate_sha256"] == 1
+    assert stats["num_classes"] == 2
+    catalog = json.loads((expanded.dataset_dir / "catalog.json").read_text())
+    assert catalog["classes"][0]["steamgriddb_id"] == 333
+    new_rows = {r.id: r for r in manifest(expanded.dataset_dir)}
+    for record in old_rows:
+        assert new_rows[record.id] == record.model_copy(update={"class_index": 1})
+    assert sum(r.group_id == "author_1" for r in new_rows.values()) == 1
+    report = verify_dataset(expanded.dataset_dir, expanded.bundle_path, expanded, base_dataset=base)
+    assert report.ok, report.errors
+    assert report.summary["retained_base_splits"] == {"train": 4, "val": 1, "test": 1}
+    assert manifest(base) == old_rows
+    frozen = replace(expanded, only_new_games=True, dataset_dir=tmp_path / "new-only")
+    with pytest.raises(ValueError, match="requires a base"):
+        asyncio.run(pipeline.run_dataset_pipeline(frozen))
+    asyncio.run(pipeline.run_dataset_pipeline(frozen, base_dataset=base, pack_bundle=False))
+    frozen_rows = manifest(frozen.dataset_dir)
+    assert {r.slug for r in frozen_rows} == {"old", "another"}
+    assert {r.id for r in frozen_rows if r.slug == "old"} == {r.id for r in old_rows}
+    changed = old_rows[0].model_copy(update={"group_id": "changed-author"})
+    (base / "manifest.jsonl").write_text(changed.model_dump_json() + "\n")
+    report = verify_dataset(expanded.dataset_dir, cfg=expanded, base_dataset=base)
+    assert not report.ok and "reassigned base" in report.errors[0]
+    with pytest.raises(ValueError, match="must differ"):
+        asyncio.run(pipeline.run_dataset_pipeline(cfg, base_dataset=base))
+    with pytest.raises(ValueError, match="nested"):
+        asyncio.run(pipeline.run_dataset_pipeline(cfg, base_dataset=base / "_staging"))

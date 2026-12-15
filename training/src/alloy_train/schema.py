@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -23,15 +24,19 @@ class GameClass:
     steam_appid: int | None = None
     aliases: list[str] = field(default_factory=list)
     source_counts: dict[str, int] = field(default_factory=dict)
+    steamgriddb_id: int | None = None
 
     def to_label_entry(self) -> dict[str, Any]:
-        return {
+        entry: dict[str, Any] = {
             "index": self.index,
             "slug": self.slug,
             "name": self.name,
             "steam_appid": self.steam_appid,
             "aliases": list(self.aliases),
         }
+        if self.steamgriddb_id is not None:
+            entry["steamgriddb_id"] = self.steamgriddb_id
+        return entry
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,7 @@ class OodGame:
     name: str
     steam_appid: int | None = None
     count: int = 0
+    steamgriddb_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,18 @@ class DatasetCatalog:
 
     def class_by_index(self, index: int) -> GameClass:
         return self.classes[index]
+
+    @property
+    def class_slugs(self) -> list[str]:
+        return [c.slug for c in self.classes]
+
+    def validate_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """A different class order silently changes the meaning of every output logit."""
+        if int(checkpoint["num_classes"]) != self.num_classes:
+            raise ValueError("Checkpoint and dataset have different class counts")
+        # Older checkpoints predate the ordered label list and can only be checked by size.
+        if "class_slugs" in checkpoint and checkpoint["class_slugs"] != self.class_slugs:
+            raise ValueError("Checkpoint class slugs or order do not match catalog.json")
 
     def to_labels_payload(self) -> dict[str, Any]:
         return {
@@ -134,6 +152,11 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def file_sha256(path: str | Path) -> str:
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def load_catalog(path: str | Path) -> DatasetCatalog:
     catalog_path = Path(path)
     raw = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -141,6 +164,19 @@ def load_catalog(path: str | Path) -> DatasetCatalog:
     raw_classes = raw.get("classes")
     if not isinstance(raw_classes, list) or not raw_classes:
         raise ValueError(f"catalog.json at {catalog_path} must define a non-empty 'classes' list")
+
+    seen_grid_ids: set[int] = set()
+
+    def grid_id(entry: dict[str, Any]) -> int | None:
+        value = entry.get("steamgriddb_id")
+        if value is None:
+            return None
+        if type(value) is not int or not 0 < value < 2**31:
+            raise ValueError(f"Invalid SteamGridDB ID for {entry['slug']}: {value!r}")
+        if value in seen_grid_ids:
+            raise ValueError(f"Duplicate SteamGridDB ID in catalog.json: {value}")
+        seen_grid_ids.add(value)
+        return value
 
     classes: list[GameClass] = []
     for entry in raw_classes:
@@ -151,6 +187,7 @@ def load_catalog(path: str | Path) -> DatasetCatalog:
                 name=str(entry["name"]),
                 steam_appid=None if entry.get("steam_appid") is None else int(entry["steam_appid"]),
                 aliases=[str(a) for a in entry.get("aliases", [])],
+                steamgriddb_id=grid_id(entry),
                 source_counts={str(k): int(v) for k, v in entry.get("source_counts", {}).items()},
             )
         )
@@ -181,6 +218,7 @@ def load_catalog(path: str | Path) -> DatasetCatalog:
                 name=str(entry["name"]),
                 steam_appid=None if entry.get("steam_appid") is None else int(entry["steam_appid"]),
                 count=int(entry.get("count", 0)),
+                steamgriddb_id=grid_id(entry),
             )
         )
 
