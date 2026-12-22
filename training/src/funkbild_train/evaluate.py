@@ -16,9 +16,9 @@ import torch.nn.functional as F
 from sklearn.metrics import f1_score, roc_auc_score
 from torch.utils.data import DataLoader
 
-from alloy_train.dataset import GameplayDataset
-from alloy_train.model import GameClassifier
-from alloy_train.schema import (
+from funkbild_train.dataset import GameplayDataset
+from funkbild_train.model import GameClassifier
+from funkbild_train.schema import (
     DEFAULT_MODEL_NAME,
     DatasetCatalog,
     file_sha256,
@@ -26,8 +26,8 @@ from alloy_train.schema import (
     utc_now_iso,
     write_json,
 )
-from alloy_train.transforms import PreprocessConfig, build_eval_transform
-from alloy_train.weights import decode_weights
+from funkbild_train.transforms import PreprocessConfig, build_eval_transform
+from funkbild_train.weights import decode_weights
 
 
 @dataclass(frozen=True)
@@ -347,7 +347,7 @@ def evaluate_multiframe_clips(
     trials_per_class: int = 25,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Simulate Alloy clip uploads by averaging raw logits across random N-frame groups per game."""
+    """Simulate Funkbild clip uploads by averaging raw logits across random N-frame groups per game."""
     rng = np.random.default_rng(seed)
     unique_classes = np.unique(test_labels)
     clip_logits_list: list[np.ndarray] = []
@@ -788,7 +788,7 @@ def run_evaluation(
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Calibrate temperature/OOD thresholds and evaluate Alloy game classifier.")
+    parser = argparse.ArgumentParser(description="Calibrate temperature/OOD thresholds and evaluate Funkbild game classifier.")
     parser.add_argument("--checkpoint", required=True, help="Path to saved model checkpoint (e.g. best.pt).")
     parser.add_argument("--data-dir", required=True, help="Dataset directory containing catalog.json and splits/.")
     parser.add_argument("--output-dir", required=True, help="Directory to write evaluation_report.json and evaluation_summary.md.")

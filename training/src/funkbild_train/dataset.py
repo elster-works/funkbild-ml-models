@@ -1,4 +1,4 @@
-"""Dataset loader for Alloy gameplay screenshot splits conforming to SPEC.md."""
+"""Dataset loader for Funkbild gameplay screenshot splits conforming to SPEC.md."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import torch
 from PIL import Image, ImageFile
 from torch.utils.data import Dataset, WeightedRandomSampler
 
-from alloy_train.schema import DatasetCatalog, SplitRecord, load_catalog, load_split_records
+from funkbild_train.schema import DatasetCatalog, SplitRecord, load_catalog, load_split_records
 
 # Guard against occasional truncated scraped JPEGs during training.
 ImageFile.LOAD_TRUNCATED_IMAGES = True

@@ -18,17 +18,17 @@ import pytest
 import torch
 from PIL import Image, ImageDraw
 
-from alloy_train import colab_runner
-from alloy_train import train as train_module
-from alloy_train.benchmark import benchmark_bundle
-from alloy_train.benchmark import main as benchmark_main
-from alloy_train.dataset import GameplayDataset
-from alloy_train.evaluate import compute_energy, compute_softmax, load_checkpoint_model
-from alloy_train.export_onnx import export_model_bundle
-from alloy_train.model import GameClassifier
-from alloy_train.ort_profile import profile_startup
-from alloy_train.schema import file_sha256, load_catalog, load_split_records
-from alloy_train.transforms import (
+from funkbild_train import colab_runner
+from funkbild_train import train as train_module
+from funkbild_train.benchmark import benchmark_bundle
+from funkbild_train.benchmark import main as benchmark_main
+from funkbild_train.dataset import GameplayDataset
+from funkbild_train.evaluate import compute_energy, compute_softmax, load_checkpoint_model
+from funkbild_train.export_onnx import export_model_bundle
+from funkbild_train.model import GameClassifier
+from funkbild_train.ort_profile import profile_startup
+from funkbild_train.schema import file_sha256, load_catalog, load_split_records
+from funkbild_train.transforms import (
     BatchMixupCutmix,
     PreprocessConfig,
     RandomHudPreservingCropOrResize,
@@ -233,7 +233,7 @@ def test_catalog_requires_distinct_positive_grid_ids(tmp_path: Path, value) -> N
 def test_end_to_end_train_eval_export_smoke(tmp_path: Path) -> None:
     data_dir = _build_synthetic_dataset(tmp_path / "dataset")
     output_dir = tmp_path / "artifacts"
-    export_dir = tmp_path / "model-cache" / "game-classification" / "alloy-game-v1"
+    export_dir = tmp_path / "model-cache" / "game-classification" / "funkbild-game-v1"
 
     train_module.main(
         [
@@ -309,7 +309,7 @@ def test_end_to_end_train_eval_export_smoke(tmp_path: Path) -> None:
     # 2. Verify evaluation outputs
     eval_report = json.loads((output_dir / "evaluation_report.json").read_text(encoding="utf-8"))
     eval_summary = (output_dir / "evaluation_summary.md").read_text(encoding="utf-8")
-    assert "alloy-game-v1" in eval_summary
+    assert "funkbild-game-v1" in eval_summary
     assert eval_report["checkpoint_sha256"] == file_sha256(output_dir / "best.pt")
     assert eval_report["test_by_source"]["synthetic"]["count"] == 32
     assert eval_report["test_by_source"]["synthetic"]["top1"] == eval_report["test_single_frame"]["top1"]
@@ -363,7 +363,7 @@ def test_end_to_end_train_eval_export_smoke(tmp_path: Path) -> None:
     }
     assert set(model_config.keys()) == expected_config_keys
     assert model_config["schema_version"] == 1
-    assert model_config["model_name"] == "alloy-game-v1"
+    assert model_config["model_name"] == "funkbild-game-v1"
     assert model_config["architecture"] == "resnet18"
     assert model_config["input_size"] == [224, 224]
     assert model_config["resize_mode"] == "direct"
@@ -487,7 +487,7 @@ def test_auto_amp_requires_native_bfloat16(monkeypatch, native_bf16: bool) -> No
 
 
 def test_calibration_restores_training_precision_on_error() -> None:
-    from alloy_train.evaluate import _calibration_precision
+    from funkbild_train.evaluate import _calibration_precision
 
     original = torch.get_float32_matmul_precision()
     cudnn = torch.backends.cudnn.allow_tf32
@@ -607,7 +607,7 @@ def test_colab_runner_packaging_fallback_and_guaranteed_stop(tmp_path: Path, mon
     with tarfile.open(tar_path, "r:gz") as tf:
         names = set(tf.getnames())
     assert "pyproject.toml" in names
-    assert "src/alloy_train/train.py" in names
+    assert "src/funkbild_train/train.py" in names
     assert not any(".venv" in n or "__pycache__" in n for n in names)
 
     # 2. Verify keyring env default on Linux
@@ -652,7 +652,7 @@ if cmd == "exec" and os.environ.get("MOCK_FAIL_EXEC") == "1":
 if cmd == "download":
     local_dest = Path(args[-1])
     local_dest.parent.mkdir(parents=True, exist_ok=True)
-    data = "training complete\\nALLOY_TRAIN_EXIT=0\\n" if args[-2].endswith(".log") else "mock-artifact"
+    data = "training complete\\nFUNKBILD_TRAIN_EXIT=0\\n" if args[-2].endswith(".log") else "mock-artifact"
     local_dest.write_text(data, encoding="utf-8")
 sys.exit(0)
 """,
@@ -774,9 +774,9 @@ def test_inference_size_preserves_explicit_training_sizes_and_native_defaults() 
 @pytest.mark.parametrize(
     "flags,backbone,training_size,inference_size,name,limit_mib",
     [
-        ([], "convnext_tiny.in12k_ft_in1k", (320, 192), (352, 192), "alloy-game-v1", 32),
-        (["--preset", "nano"], "convnext_nano.in12k", (288, 192), (320, 192), "alloy-game-v1-nano", 18),
-        (["--preset", "full"], "convnext_small.fb_in22k_ft_in1k", (352, 192), (384, 192), "alloy-game-v1-full", 54),
+        ([], "convnext_tiny.in12k_ft_in1k", (320, 192), (352, 192), "funkbild-game-v1", 32),
+        (["--preset", "nano"], "convnext_nano.in12k", (288, 192), (320, 192), "funkbild-game-v1-nano", 18),
+        (["--preset", "full"], "convnext_small.fb_in22k_ft_in1k", (352, 192), (384, 192), "funkbild-game-v1-full", 54),
     ],
     ids=["tiny", "nano", "full"],
 )
@@ -823,7 +823,7 @@ def test_export_detects_cross_frame_interference(tmp_path: Path, monkeypatch) ->
     """Two implementations can agree exactly while mixing frames before pooling."""
     from types import SimpleNamespace
 
-    from alloy_train.export_onnx import _verify_onnx_contract_and_parity
+    from funkbild_train.export_onnx import _verify_onnx_contract_and_parity
 
     class MixedFrames(torch.nn.Module):
         num_classes = 2
@@ -845,7 +845,7 @@ def test_export_detects_cross_frame_interference(tmp_path: Path, monkeypatch) ->
 
 def test_supported_backbones_forward_and_convnext_onnx_export(tmp_path: Path) -> None:
     """Keep the original prototype checkpoint and the other supported backbones usable."""
-    from alloy_train.model import resolve_backbone_data_config
+    from funkbild_train.model import resolve_backbone_data_config
 
     # 1. Verify the prototype ConvNeXt-Small forward + single-file ONNX export parity
     convnext = GameClassifier(
@@ -895,7 +895,7 @@ def test_supported_backbones_forward_and_convnext_onnx_export(tmp_path: Path) ->
             "interpolation": cfg.interpolation,
             "mean": list(cfg.mean),
             "std": list(cfg.std),
-            "model_name": "alloy-game-v1",
+            "model_name": "funkbild-game-v1",
             "best_val_top1": 0.9,
         },
         ckpt_path,

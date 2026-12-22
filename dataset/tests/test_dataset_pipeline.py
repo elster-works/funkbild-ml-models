@@ -10,16 +10,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from alloy_dataset import config
-from alloy_dataset.bundle import pack_dataset_bundle
-from alloy_dataset.catalog import is_denylisted_steam_app
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.dedup import GlobalDeduplicator
-from alloy_dataset.hygiene import process_raw_image
-from alloy_dataset.models import CatalogClass, CatalogOodGame, DatasetCatalog, ManifestRecord, RawCandidate
-from alloy_dataset.scrapers.steam import parse_steam_homecontent_cards
-from alloy_dataset.split import split_class_grouped
-from alloy_dataset.verify import _check_global_phash_leakage, verify_dataset
+from funkbild_dataset import config
+from funkbild_dataset.bundle import pack_dataset_bundle
+from funkbild_dataset.catalog import is_denylisted_steam_app
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.dedup import GlobalDeduplicator
+from funkbild_dataset.hygiene import process_raw_image
+from funkbild_dataset.models import CatalogClass, CatalogOodGame, DatasetCatalog, ManifestRecord, RawCandidate
+from funkbild_dataset.scrapers.steam import parse_steam_homecontent_cards
+from funkbild_dataset.split import split_class_grouped
+from funkbild_dataset.verify import _check_global_phash_leakage, verify_dataset
 
 
 def _make_textured_image(
@@ -396,8 +396,8 @@ def test_downloads_refill_in_order_and_stop_at_target(tmp_path, monkeypatch) -> 
     from collections import Counter
     from dataclasses import replace
 
-    from alloy_dataset import pipeline
-    from alloy_dataset.models import GameSpec
+    from funkbild_dataset import pipeline
+    from funkbild_dataset.models import GameSpec
 
     spec = GameSpec("counter-strike-2", "Counter-Strike 2", 730)
     cfg = replace(PipelineConfig.default(tmp_path), download_concurrency=2, target_per_class=6)
@@ -448,8 +448,8 @@ def test_extend_dataset_preserves_old_splits_and_registers_prior_images(tmp_path
 
     import pytest
 
-    from alloy_dataset import pipeline
-    from alloy_dataset.models import GameSpec
+    from funkbild_dataset import pipeline
+    from funkbild_dataset.models import GameSpec
 
     base = tmp_path / "v1"
     cfg = replace(

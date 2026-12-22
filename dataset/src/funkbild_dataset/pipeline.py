@@ -14,12 +14,12 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from alloy_dataset.bundle import pack_dataset_bundle
-from alloy_dataset.catalog import SteamAppInfo, resolve_candidate_catalog
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.dedup import GlobalDeduplicator
-from alloy_dataset.hygiene import process_raw_image
-from alloy_dataset.models import (
+from funkbild_dataset.bundle import pack_dataset_bundle
+from funkbild_dataset.catalog import SteamAppInfo, resolve_candidate_catalog
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.dedup import GlobalDeduplicator
+from funkbild_dataset.hygiene import process_raw_image
+from funkbild_dataset.models import (
     CatalogClass,
     CatalogOodGame,
     DatasetCatalog,
@@ -28,13 +28,13 @@ from alloy_dataset.models import (
     ProcessedImage,
     RawCandidate,
 )
-from alloy_dataset.reuse import prepare_progress, restore_game_progress, save_game_progress, stage_base_images
-from alloy_dataset.scrapers.http import PoliteHttpClient
-from alloy_dataset.scrapers.medal import collect_medal_candidates
-from alloy_dataset.scrapers.non_steam import collect_non_steam_candidates
-from alloy_dataset.scrapers.steam import collect_steam_candidates
-from alloy_dataset.scrapers.twitch import collect_twitch_candidates
-from alloy_dataset.split import split_class_grouped
+from funkbild_dataset.reuse import prepare_progress, restore_game_progress, save_game_progress, stage_base_images
+from funkbild_dataset.scrapers.http import PoliteHttpClient
+from funkbild_dataset.scrapers.medal import collect_medal_candidates
+from funkbild_dataset.scrapers.non_steam import collect_non_steam_candidates
+from funkbild_dataset.scrapers.steam import collect_steam_candidates
+from funkbild_dataset.scrapers.twitch import collect_twitch_candidates
+from funkbild_dataset.split import split_class_grouped
 
 logger = logging.getLogger(__name__)
 

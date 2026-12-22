@@ -8,7 +8,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from alloy_dataset.config import (
+from funkbild_dataset.config import (
     CURATED_OOD_GAMES,
     CURATED_TRAIN_GAMES,
     NON_GAME_NAME_SUBSTRINGS,
@@ -16,8 +16,8 @@ from alloy_dataset.config import (
     TWITCH_CATEGORY_DENYLIST,
     PipelineConfig,
 )
-from alloy_dataset.models import GameSpec
-from alloy_dataset.scrapers.http import PoliteHttpClient
+from funkbild_dataset.models import GameSpec
+from funkbild_dataset.scrapers.http import PoliteHttpClient
 
 logger = logging.getLogger(__name__)
 

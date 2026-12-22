@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from alloy_dataset.config import PipelineConfig
+from funkbild_dataset.config import PipelineConfig
 
 logger = logging.getLogger(__name__)
 

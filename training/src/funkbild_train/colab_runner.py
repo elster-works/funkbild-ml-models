@@ -20,8 +20,8 @@ from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
-from alloy_train.recipe import TrainingParser, training_options, validate_replay_options
-from alloy_train.schema import DEFAULT_MODEL_NAME, file_sha256
+from funkbild_train.recipe import TrainingParser, training_options, validate_replay_options
+from funkbild_train.schema import DEFAULT_MODEL_NAME, file_sha256
 
 VALID_GPU_TARGETS: tuple[str, ...] = ("A100", "H100", "L4", "G4", "T4", "CPU")
 UPLOAD_BATCH_PARTS = 32
@@ -77,7 +77,7 @@ def missing_colab_packages() -> list[str]:
 
 
 def default_training_dir() -> Path:
-    # src/alloy_train/colab_runner.py -> training
+    # src/funkbild_train/colab_runner.py -> training
     return Path(__file__).resolve().parents[2]
 
 
@@ -200,7 +200,7 @@ def generate_remote_train_script(
         indent=2,
     )
 
-    return f'''"""Auto-generated remote Alloy training runner executed on Google Colab."""
+    return f'''"""Auto-generated remote Funkbild training runner executed on Google Colab."""
 from __future__ import annotations
 
 import json
@@ -278,7 +278,7 @@ def main() -> None:
         sys.executable,
         "-u",
         "-m",
-        "alloy_train.train",
+        "funkbild_train.train",
         "--data-dir",
         str(dataset_root),
         "--output-dir",
@@ -527,7 +527,7 @@ else:
             if not data:
                 break
             h.update(data)
-print("ALLOY_DL_META:" + json.dumps({{"size": size, "sha256": h.hexdigest(), "parts": parts}}), flush=True)
+print("FUNKBILD_DL_META:" + json.dumps({{"size": size, "sha256": h.hexdigest(), "parts": parts}}), flush=True)
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -539,8 +539,8 @@ print("ALLOY_DL_META:" + json.dumps({{"size": size, "sha256": h.hexdigest(), "pa
     )
     meta: dict[str, object] | None = None
     for line in proc.stdout.splitlines():
-        if line.startswith("ALLOY_DL_META:"):
-            meta = json.loads(line.split("ALLOY_DL_META:", 1)[1])
+        if line.startswith("FUNKBILD_DL_META:"):
+            meta = json.loads(line.split("FUNKBILD_DL_META:", 1)[1])
     if meta is None:
         # Fallback to direct download if mock/custom colab CLI didn't emit metadata.
         _run_cmd_with_retry(
@@ -616,7 +616,7 @@ def _launch_and_follow(
     """
     remote_log = f"/content/{tmp_dir.name}.log"
     local_log = tmp_dir / "train.log"
-    marker = "ALLOY_TRAIN_EXIT="
+    marker = "FUNKBILD_TRAIN_EXIT="
     worker = (
         "import subprocess, sys\n"
         f"code = subprocess.call([sys.executable, '-u', '-c', {script!r}])\n"
@@ -733,7 +733,7 @@ def _download_group(files: list[tuple[str, Path]], download: Callable[[str, Path
             if dest.parent not in staging:
                 # The model cache and the training artifacts may live on different filesystems.
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                temp = tempfile.TemporaryDirectory(prefix=".alloy-download-", dir=dest.parent)
+                temp = tempfile.TemporaryDirectory(prefix=".funkbild-download-", dir=dest.parent)
                 staging[dest.parent] = Path(cleanup.enter_context(temp))
             staged = staging[dest.parent] / dest.name
             download(remote, staged)
@@ -767,7 +767,7 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
         colab_config=args.colab_config,
     )
     gpu_chain = parse_gpu_fallback_chain(args.gpu, args.fallback_gpus)
-    session_name = args.session_name or f"alloy-train-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+    session_name = args.session_name or f"funkbild-train-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
     env = build_colab_env()
     train_cli_args = build_train_cli_args(args)
     remote_script_src = generate_remote_train_script(
@@ -794,7 +794,7 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
     session_created = False
     active_gpu = ""
 
-    with tempfile.TemporaryDirectory(prefix="alloy-colab-") as tmp_dir_str:
+    with tempfile.TemporaryDirectory(prefix="funkbild-colab-") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         code_tar = package_training_code(training_dir, tmp_dir / "training_code.tar.gz")
         try:
@@ -955,7 +955,7 @@ def run_colab_training(args: argparse.Namespace) -> dict[str, str]:
 def build_arg_parser() -> argparse.ArgumentParser:
     repo_root = default_repo_root()
     parser = TrainingParser(
-        description="Run Alloy game classifier training, calibration, and ONNX export on Google Colab GPU.",
+        description="Run Funkbild game classifier training, calibration, and ONNX export on Google Colab GPU.",
         parents=[training_options()],
         allow_abbrev=False,
     )
@@ -997,7 +997,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model-name",
         default=DEFAULT_MODEL_NAME,
-        help="Model bundle name. Tiny uses alloy-game-v1. Nano and Full append -nano and -full respectively.",
+        help="Model bundle name. Tiny uses funkbild-game-v1. Nano and Full append -nano and -full respectively.",
     )
     parser.add_argument(
         "--local-export-dir",
@@ -1026,7 +1026,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--extra-train-args",
         default="",
-        help="Additional quoted flags forwarded verbatim to `python -m alloy_train.train`.",
+        help="Additional quoted flags forwarded verbatim to `python -m funkbild_train.train`.",
     )
     return parser
 

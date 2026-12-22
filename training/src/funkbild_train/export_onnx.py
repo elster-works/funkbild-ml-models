@@ -15,10 +15,10 @@ import onnx
 import torch
 from onnxscript import FLOAT, opset18, optimizer
 
-from alloy_train.evaluate import load_checkpoint_model
-from alloy_train.model import GameClassifier
-from alloy_train.ort_profile import cpu_session
-from alloy_train.schema import (
+from funkbild_train.evaluate import load_checkpoint_model
+from funkbild_train.model import GameClassifier
+from funkbild_train.ort_profile import cpu_session
+from funkbild_train.schema import (
     DEFAULT_MODEL_NAME,
     SCHEMA_VERSION,
     ModelBundleConfig,
@@ -274,7 +274,7 @@ def _verify_onnx_contract_and_parity(
     rng = np.random.default_rng(12345)
     model.eval()
 
-    # Alloy pools per-frame logits. Changing the other frames in a clip must
+    # Funkbild pools per-frame logits. Changing the other frames in a clip must
     # not change the prediction or embedding of the first frame.
     frames = rng.standard_normal((8, 3, height, width), dtype=np.float32)
     parity_results: list[ParityCheckBatchResult] = []
@@ -504,7 +504,7 @@ def export_model_bundle(
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Export trained Alloy game classifier to ONNX bundle.")
+    parser = argparse.ArgumentParser(description="Export trained Funkbild game classifier to ONNX bundle.")
     parser.add_argument("--checkpoint", required=True, help="Path to checkpoint (e.g. best.pt).")
     parser.add_argument("--data-dir", required=True, help="Dataset directory containing catalog.json.")
     parser.add_argument("--export-dir", required=True, help="Destination bundle directory.")

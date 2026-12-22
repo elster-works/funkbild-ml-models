@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
-from alloy_dataset.models import GameSpec
+from funkbild_dataset.models import GameSpec
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class PipelineConfig:
     request_timeout_s: float = 20.0
     max_retries: int = 4
     user_agent: str = (
-        "Mozilla/5.0 (X11; Linux x86_64) AlloyDatasetCollector/0.1 (https://github.com/zekurio/alloy-ml-models)"
+        "Mozilla/5.0 (X11; Linux x86_64) FunkbildDatasetCollector/0.1 (https://github.com/elster-works/funkbild-ml-models)"
     )
 
     @classmethod
@@ -159,7 +159,7 @@ def _read_games() -> tuple[tuple[GameSpec, ...], tuple[GameSpec, ...]]:
     """Read the ordered source list. Collection order breaks ties between near-duplicates."""
     train: list[GameSpec] = []
     ood: list[GameSpec] = []
-    with files("alloy_dataset").joinpath("games.csv").open("r", newline="", encoding="utf-8") as file:
+    with files("funkbild_dataset").joinpath("games.csv").open("r", newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
         for row in reader:
             if row["role"] not in ("train", "ood") or None in row or None in row.values():
@@ -184,7 +184,7 @@ CURATED_TRAIN_GAMES, CURATED_OOD_GAMES = _read_games()
 
 def _read_non_game_frames() -> frozenset[str]:
     """IDs of reviewed off-topic frames, independent of title or uploader."""
-    ids = files("alloy_dataset").joinpath("non_game_frames.txt").read_text(encoding="ascii").split()
+    ids = files("funkbild_dataset").joinpath("non_game_frames.txt").read_text(encoding="ascii").split()
     if len(set(ids)) != len(ids) or any(not re.fullmatch("[0-9a-f]{16}", key) for key in ids):
         raise ValueError("Expected distinct 16-digit lowercase hex image IDs in non_game_frames.txt")
     return frozenset(ids)

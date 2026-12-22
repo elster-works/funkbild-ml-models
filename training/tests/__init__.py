@@ -1,1 +1,1 @@
-"""Test suite for alloy-train."""
+"""Test suite for funkbild-train."""

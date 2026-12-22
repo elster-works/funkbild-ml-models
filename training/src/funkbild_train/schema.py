@@ -13,7 +13,7 @@ ResizeMode = Literal["direct", "letterbox"]
 InterpolationMode = Literal["bicubic", "bilinear"]
 
 SCHEMA_VERSION = 1
-DEFAULT_MODEL_NAME = "alloy-game-v1"
+DEFAULT_MODEL_NAME = "funkbild-game-v1"
 
 
 @dataclass(frozen=True)
@@ -137,7 +137,7 @@ class ModelBundleConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        # Store [height, width] to match ONNX [batch, 3, H, W] and alloy-ml's input_size unpacking.
+        # Store [height, width] to match ONNX [batch, 3, H, W] and funkbild-ml's input_size unpacking.
         data["input_size"] = [int(self.input_size[1]), int(self.input_size[0])]
         data["mean"] = [round(float(x), 6) for x in self.mean]
         data["std"] = [round(float(x), 6) for x in self.std]

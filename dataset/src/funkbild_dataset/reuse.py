@@ -10,9 +10,9 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.dedup import GlobalDeduplicator
-from alloy_dataset.models import GameSpec, ManifestRecord, ProcessedImage
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.dedup import GlobalDeduplicator
+from funkbild_dataset.models import GameSpec, ManifestRecord, ProcessedImage
 
 
 def stage_base_images(

@@ -9,7 +9,7 @@ import numpy as np
 import onnxruntime as ort
 import pytest
 
-from alloy_train.benchmark import (
+from funkbild_train.benchmark import (
     _accuracy_session,
     _targets,
     compare_predictions,
@@ -18,14 +18,14 @@ from alloy_train.benchmark import (
     select_subset,
     select_unknown,
 )
-from alloy_train.evaluate import (
+from funkbild_train.evaluate import (
     _evaluate_unknown_games,
     _ood_test_mask,
     calibrate_ood_thresholds,
     compute_energy,
     compute_softmax,
 )
-from alloy_train.schema import SplitRecord
+from funkbild_train.schema import SplitRecord
 
 
 def test_cuda_scoring_checks_provider_and_precision(monkeypatch: pytest.MonkeyPatch) -> None:

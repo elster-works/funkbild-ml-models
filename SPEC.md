@@ -1,4 +1,4 @@
-# Alloy game classifier dataset and export
+# Funkbild game classifier dataset and export
 
 ## 1. Directory Layout
 
@@ -19,7 +19,7 @@ data/ml/                       # Gitignored local working artifacts
       ood.jsonl
   dataset_bundle.tar           # Archive of the dataset for Google Colab
   artifacts/                   # Training logs, checkpoints, evaluation reports
-  model-cache/game-classification/alloy-game-v1/
+  model-cache/game-classification/funkbild-game-v1/
     model.onnx
     model_config.json
     labels.json
@@ -63,7 +63,7 @@ data/ml/                       # Gitignored local working artifacts
 
 - `index` is contiguous `0 .. num_classes - 1`.
 - `slug` is lowercase ASCII `[a-z0-9-]+`, unique across `classes` and `ood_games`.
-- `name` is the display title. `aliases` lists alternate names that Alloy can match.
+- `name` is the display title. `aliases` lists alternate names that Funkbild can match.
 - `steam_appid` records the selected Steam source. It is `null` when the game was collected entirely from other sources.
 - `steamgriddb_id` is an optional positive integer below 2³¹. Each verified ID must be unique across classes and held-out games. Omit it or use `null` when the mapping is ambiguous or unknown. A SteamGridDB ID and a Steam AppID identify entries in different catalogs.
 
@@ -99,7 +99,7 @@ Each line holds one record.
 
 ## 3. Model Bundle Contract
 
-The exporter targets [Alloy's model bundle contract](https://github.com/zekurio/alloy/blob/dev/machine-learning/SPEC.md#model-names). It defines the files, preprocessing, outputs and thresholds that the inference service expects.
+The exporter targets [Funkbild's model bundle contract](https://github.com/elster-works/funkbild/blob/main/machine-learning/SPEC.md#model-names). It defines the files, preprocessing, outputs and thresholds that the inference service expects.
 
 The model version is independent of the file schema. The 73-game prototype and the three v1 releases all use schema version 1. In `model_config.json`, `input_size` is `[height, width]`. The CLI accepts `WIDTHxHEIGHT`. The two outputs are float32 logits in `labels.json` index order and a unit-length float32 embedding. Compare labels across releases by slug, since indices and embeddings depend on the trained model.
 

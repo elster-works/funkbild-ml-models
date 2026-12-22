@@ -11,8 +11,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from alloy_train.recipe import DEFAULT_BACKBONE
-from alloy_train.schema import InterpolationMode
+from funkbild_train.recipe import DEFAULT_BACKBONE
+from funkbild_train.schema import InterpolationMode
 
 HeadType = Literal["cosine", "linear"]
 

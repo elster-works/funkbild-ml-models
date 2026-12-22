@@ -9,8 +9,8 @@ from dataclasses import dataclass
 import imagehash
 from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.models import ProcessedImage, RawCandidate
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.models import ProcessedImage, RawCandidate
 
 # Protect against decompression bombs from untrusted remote files
 Image.MAX_IMAGE_PIXELS = 40_000_000

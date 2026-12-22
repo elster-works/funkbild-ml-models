@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from alloy_train.schema import DEFAULT_MODEL_NAME
+from funkbild_train.schema import DEFAULT_MODEL_NAME
 
 DEFAULT_BACKBONE = "convnext_tiny.in12k_ft_in1k"
 DEFAULT_INPUT_SIZE = (320, 192)  # width, height

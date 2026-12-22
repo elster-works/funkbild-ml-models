@@ -6,8 +6,8 @@ import hashlib
 import random
 from collections import defaultdict
 
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.models import ProcessedImage, SplitName
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.models import ProcessedImage, SplitName
 
 
 def split_class_grouped(

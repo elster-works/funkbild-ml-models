@@ -14,10 +14,10 @@ import onnxruntime as ort
 from PIL import Image, ImageOps
 from sklearn.metrics import f1_score
 
-from alloy_train.evaluate import compute_energy, compute_softmax, compute_topk_accuracy
-from alloy_train.ort_profile import cpu_session, profile_startup
-from alloy_train.schema import SplitRecord, file_sha256, load_split_records, write_json
-from alloy_train.transforms import PreprocessConfig, preprocess_pil_numpy
+from funkbild_train.evaluate import compute_energy, compute_softmax, compute_topk_accuracy
+from funkbild_train.ort_profile import cpu_session, profile_startup
+from funkbild_train.schema import SplitRecord, file_sha256, load_split_records, write_json
+from funkbild_train.transforms import PreprocessConfig, preprocess_pil_numpy
 
 
 def select_subset(records: list[SplitRecord], base: list[SplitRecord], *, added_games: bool) -> list[SplitRecord]:
@@ -89,7 +89,7 @@ def _targets(labels: list[dict[str, Any]], records: list[SplitRecord], *, unknow
 
 
 def _latency(session: ort.InferenceSession, frames: np.ndarray, runs: int) -> dict[str, float]:
-    """Time only warm CPU inference, as Alloy requests just the logits by default."""
+    """Time only warm CPU inference, as Funkbild requests just the logits by default."""
     inputs = {"pixel_values": frames}
     for _ in range(5):
         session.run(["logits"], inputs)
@@ -203,7 +203,7 @@ def benchmark_bundle(
         for row in records:
             batch = np.stack([prepare(frame) for frame in clips[row.id]])
             values = session.run(["logits"], {"pixel_values": batch})[0]
-            # Alloy averages logits before temperature scaling and both rejection gates.
+            # Funkbild averages logits before temperature scaling and both rejection gates.
             logits_batches.append(values.mean(axis=0, keepdims=True, dtype=np.float64))
     result, correct = score_logits(
         np.concatenate(logits_batches), records, targets, config, unknown=unknown, per_game=per_game

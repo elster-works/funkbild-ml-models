@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from alloy_dataset import config
-from alloy_dataset.models import ProcessedImage
+from funkbild_dataset import config
+from funkbild_dataset.models import ProcessedImage
 
 
 def _popcount_uint64(values: np.ndarray) -> np.ndarray:

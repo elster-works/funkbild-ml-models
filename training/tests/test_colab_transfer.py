@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from alloy_train import colab_runner, train
-from alloy_train.recipe import training_options
+from funkbild_train import colab_runner, train
+from funkbild_train.recipe import training_options
 
 
 def test_notebook_installs_absent_and_mismatched_colab_extras(monkeypatch) -> None:
@@ -65,9 +65,9 @@ def test_colab_forwards_local_recipe_and_overrides() -> None:
 @pytest.mark.parametrize(
     "preset,model,artifacts",
     [
-        ("tiny", "alloy-game-v1", "artifacts"),
-        ("nano", "alloy-game-v1-nano", "nano-artifacts"),
-        ("full", "alloy-game-v1-full", "full-artifacts"),
+        ("tiny", "funkbild-game-v1", "artifacts"),
+        ("nano", "funkbild-game-v1-nano", "nano-artifacts"),
+        ("full", "funkbild-game-v1-full", "full-artifacts"),
     ],
 )
 def test_colab_keeps_preset_outputs_separate(preset: str, model: str, artifacts: str) -> None:
@@ -80,20 +80,20 @@ def test_colab_keeps_preset_outputs_separate(preset: str, model: str, artifacts:
 def test_preset_defaults_and_explicit_overrides_are_isolated() -> None:
     parser = colab_runner.build_arg_parser()
     full = parser.parse_args(["--preset", "full"])
-    assert full.model_name == "alloy-game-v1-full"
+    assert full.model_name == "funkbild-game-v1-full"
     assert full.backbone == "convnext_small.fb_in22k_ft_in1k"
     assert (full.lr, full.head_lr, full.drop_path_rate) == (0.000075, 0.0008, 0.2)
     custom = parser.parse_args(["--lr", "0.0002", "--preset=full", "--model-name", "custom"])
     assert (custom.lr, custom.model_name) == (0.0002, "custom")
     nano = parser.parse_args(["--preset", "nano"])
-    assert nano.model_name == "alloy-game-v1-nano"
+    assert nano.model_name == "funkbild-game-v1-nano"
     assert nano.backbone == "convnext_nano.in12k"
     assert (nano.lr, nano.head_lr) == (0.00014, 0.0009)
     assert (nano.drop_path_rate, nano.label_smoothing, nano.zoom_crop_prob, nano.mix_prob) == (0.16, 0.075, 0.4, 0.42)
     custom = parser.parse_args(["--lr", "0.001", "--preset=nano", "--model-name", "custom", "--mix-prob", "0"])
     assert (custom.lr, custom.mix_prob, custom.model_name) == (0.001, 0, "custom")
     tiny = parser.parse_args([])
-    assert tiny.model_name == "alloy-game-v1"
+    assert tiny.model_name == "funkbild-game-v1"
     assert (tiny.lr, tiny.head_lr) == (0.00009, 0.0008)
 
 
@@ -110,7 +110,7 @@ def test_colab_selection_skips_evaluation_and_saves_weights(tmp_path, monkeypatc
 
     def run_train(cmd, **kwargs):
         assert "--export-dir" not in cmd
-        assert cmd[3] == "alloy_train.train"
+        assert cmd[3] == "funkbild_train.train"
         for name in expected:
             (vm / name).write_bytes(b"finished")
 
@@ -208,7 +208,7 @@ def test_training_reconnects_without_restarting(tmp_path, monkeypatch, capsys, e
     def download(cmd, **kwargs):
         if next(results) is None:
             with log.open("a") as out:
-                out.write(f"epoch 2\n\nALLOY_TRAIN_EXIT={exit_code}\n")
+                out.write(f"epoch 2\n\nFUNKBILD_TRAIN_EXIT={exit_code}\n")
             raise subprocess.CalledProcessError(1, cmd)
         shutil.copyfile(log, cmd[-1])
 
@@ -297,7 +297,7 @@ def test_incomplete_download_never_mixes_weights_labels_or_reports(tmp_path, fai
     with pytest.raises(RuntimeError, match="interrupted|empty or missing"):
         colab_runner._download_group(files, interrupted)
     assert all(dest.read_text() == "original" for _, dest in files)
-    assert not list(tmp_path.rglob(".alloy-download-*"))
+    assert not list(tmp_path.rglob(".funkbild-download-*"))
     colab_runner._download_group(files, lambda remote, dest: dest.write_text(remote))
     assert all(dest.read_text() == remote for remote, dest in files)
 

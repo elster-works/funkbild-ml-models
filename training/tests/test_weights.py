@@ -9,8 +9,8 @@ import pytest
 import torch
 from onnx import helper
 
-from alloy_train.export_onnx import _pack_weights
-from alloy_train.weights import decode_weights, encode_weights
+from funkbild_train.export_onnx import _pack_weights
+from funkbild_train.weights import decode_weights, encode_weights
 
 
 @pytest.mark.parametrize("shape", [(256, 256), (128, 512, 1, 1)])

@@ -14,7 +14,7 @@ from PIL import Image
 from torchvision import transforms
 from torchvision.transforms import functional as TF
 
-from alloy_train.schema import InterpolationMode, ResizeMode
+from funkbild_train.schema import InterpolationMode, ResizeMode
 
 
 @dataclass(frozen=True)

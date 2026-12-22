@@ -1,4 +1,4 @@
-"""Command-line entrypoints for building, verifying, and bundling the Alloy dataset."""
+"""Command-line entrypoints for building, verifying, and bundling the Funkbild dataset."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ import logging
 import sys
 from pathlib import Path
 
-from alloy_dataset.bundle import pack_dataset_bundle
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.pipeline import run_dataset_pipeline
-from alloy_dataset.verify import verify_dataset
+from funkbild_dataset.bundle import pack_dataset_bundle
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.pipeline import run_dataset_pipeline
+from funkbild_dataset.verify import verify_dataset
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -26,7 +26,7 @@ def _setup_logging(verbose: bool) -> None:
 
 
 def main_build(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Scrape, clean, deduplicate, split, and bundle Alloy dataset.")
+    parser = argparse.ArgumentParser(description="Scrape, clean, deduplicate, split, and bundle Funkbild dataset.")
     parser.add_argument("--dataset-dir", type=Path, default=None, help="Override output dataset directory")
     parser.add_argument("--bundle-path", type=Path, default=None, help="Override output tar bundle path")
     parser.add_argument("--target-per-class", type=int, default=PipelineConfig.target_per_class)

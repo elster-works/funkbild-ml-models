@@ -9,12 +9,12 @@ from dataclasses import replace
 
 import pytest
 
-from alloy_dataset import catalog
-from alloy_dataset.config import CURATED_OOD_GAMES, CURATED_TRAIN_GAMES, PipelineConfig
-from alloy_dataset.models import GameSpec
-from alloy_dataset.scrapers.medal import collect_medal_candidates, parse_medal_cards
-from alloy_dataset.scrapers.steam import collect_steam_candidates
-from alloy_dataset.scrapers.twitch import collect_twitch_candidates, parse_twitch_cards
+from funkbild_dataset import catalog
+from funkbild_dataset.config import CURATED_OOD_GAMES, CURATED_TRAIN_GAMES, PipelineConfig
+from funkbild_dataset.models import GameSpec
+from funkbild_dataset.scrapers.medal import collect_medal_candidates, parse_medal_cards
+from funkbild_dataset.scrapers.steam import collect_steam_candidates
+from funkbild_dataset.scrapers.twitch import collect_twitch_candidates, parse_twitch_cards
 
 
 def test_catalog_is_disjoint_and_each_game_has_a_source() -> None:
@@ -63,8 +63,8 @@ def test_catalog_is_disjoint_and_each_game_has_a_source() -> None:
             assert catalog.is_denylisted_steam_app(spec.steam_appid, spec.name) is None
 
 
-def test_titles_are_unambiguous_for_alloy_name_matching() -> None:
-    # Alloy's normalizedNameKey preserves non-Latin text, unlike ASCII slugs.
+def test_titles_are_unambiguous_for_funkbild_name_matching() -> None:
+    # Funkbild's normalizedNameKey preserves non-Latin text, unlike ASCII slugs.
     names: dict[str, str] = {}
     strip_marks = str.maketrans("", "", "™®©")
     for spec in CURATED_TRAIN_GAMES:

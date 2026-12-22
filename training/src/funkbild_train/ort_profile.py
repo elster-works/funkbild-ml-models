@@ -14,7 +14,7 @@ import onnxruntime as ort
 
 
 def cpu_session(model_path: Path, threads: int = 2) -> ort.InferenceSession:
-    """Use Alloy's CPU execution settings for parity, timing and memory checks."""
+    """Use Funkbild's CPU execution settings for parity, timing and memory checks."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1

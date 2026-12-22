@@ -1,4 +1,4 @@
-"""Training CLI for Alloy's upload-time game classifier."""
+"""Training CLI for Funkbild's upload-time game classifier."""
 
 from __future__ import annotations
 
@@ -18,14 +18,14 @@ import torch
 from timm.utils import ModelEmaV3
 from torch.utils.data import DataLoader
 
-from alloy_train.dataset import GameplayDataset
-from alloy_train.evaluate import resolve_device, run_evaluation
-from alloy_train.export_onnx import export_model_bundle
-from alloy_train.model import (
+from funkbild_train.dataset import GameplayDataset
+from funkbild_train.evaluate import resolve_device, run_evaluation
+from funkbild_train.export_onnx import export_model_bundle
+from funkbild_train.model import (
     GameClassifier,
     resolve_backbone_data_config,
 )
-from alloy_train.recipe import (
+from funkbild_train.recipe import (
     DEFAULT_BACKBONE,
     DEFAULT_INFERENCE_SIZE,
     DEFAULT_INPUT_SIZE,
@@ -39,15 +39,15 @@ from alloy_train.recipe import (
     training_options,
     validate_replay_options,
 )
-from alloy_train.schema import DEFAULT_MODEL_NAME, load_catalog, utc_now_iso, write_json
-from alloy_train.transforms import (
+from funkbild_train.schema import DEFAULT_MODEL_NAME, load_catalog, utc_now_iso, write_json
+from funkbild_train.transforms import (
     BatchMixupCutmix,
     PreprocessConfig,
     build_eval_transform,
     build_train_transform,
     compute_classification_loss,
 )
-from alloy_train.weights import decode_weights, encode_weights
+from funkbild_train.weights import decode_weights, encode_weights
 
 
 def _parse_input_size(value: str | None) -> tuple[int, int] | None:
@@ -564,7 +564,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = TrainingParser(
-        description="Train Alloy's upload-time game classifier.", parents=[training_options()], allow_abbrev=False
+        description="Train Funkbild's upload-time game classifier.", parents=[training_options()], allow_abbrev=False
     )
     parser.add_argument("--data-dir", required=True, help="Dataset directory containing catalog.json and splits/.")
     parser.add_argument("--output-dir", required=True, help="Directory for checkpoints, metrics.jsonl, and eval reports.")

@@ -10,10 +10,10 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from alloy_dataset.catalog import exclusion_reason
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.models import GameSpec, RawCandidate
-from alloy_dataset.scrapers.http import PoliteHttpClient
+from funkbild_dataset.catalog import exclusion_reason
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.models import GameSpec, RawCandidate
+from funkbild_dataset.scrapers.http import PoliteHttpClient
 
 logger = logging.getLogger(__name__)
 

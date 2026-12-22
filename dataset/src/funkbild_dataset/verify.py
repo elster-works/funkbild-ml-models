@@ -13,12 +13,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from alloy_dataset import config
-from alloy_dataset.catalog import exclusion_reason
-from alloy_dataset.config import PipelineConfig
-from alloy_dataset.dedup import _popcount_uint64
-from alloy_dataset.hygiene import compute_phash
-from alloy_dataset.models import DatasetCatalog, GameSpec, ManifestRecord
+from funkbild_dataset import config
+from funkbild_dataset.catalog import exclusion_reason
+from funkbild_dataset.config import PipelineConfig
+from funkbild_dataset.dedup import _popcount_uint64
+from funkbild_dataset.hygiene import compute_phash
+from funkbild_dataset.models import DatasetCatalog, GameSpec, ManifestRecord
 
 
 @dataclass
