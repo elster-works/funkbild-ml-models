@@ -9,18 +9,18 @@ tags:
   - convnext
   - video-games
   - gameplay
-  - alloy
+  - funkbild
 metrics:
   - accuracy
   - f1
 model-index:
-  - name: alloy-game-classifier-v1-full
+  - name: funkbild-game-classifier-v1-full
     results:
       - task:
           type: image-classification
           name: Gameplay classification
         dataset:
-          name: Alloy v1 held-out screenshots (723 games)
+          name: Funkbild v1 held-out screenshots (723 games)
           type: custom
         metrics:
           - type: accuracy
@@ -36,7 +36,7 @@ model-index:
           type: image-classification
           name: Gameplay classification
         dataset:
-          name: Alloy v1 held-out clips (1048 clips, four frames each)
+          name: Funkbild v1 held-out clips (1048 clips, four frames each)
           type: custom
         metrics:
           - type: accuracy
@@ -44,21 +44,21 @@ model-index:
             value: 0.953244
 ---
 
-# Alloy Game Classifier v1 Full
+# Funkbild Game Classifier v1 Full
 
-[Alloy](https://github.com/zekurio/alloy) uses this model to suggest a game for an uploaded clip. The 51.3 MiB ONNX file recognizes **723 games**, including all 73 from [the original prototype](https://huggingface.co/zekurio/alloy-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f) and 650 additions. It can decline a suggestion when the evidence is weak.
+[Funkbild](https://github.com/elster-works/funkbild) uses this model to suggest a game for an uploaded clip. The 51.3 MiB ONNX file recognizes **723 games**, including all 73 from [the original prototype](https://huggingface.co/elster-works/funkbild-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f) and 650 additions. It can decline a suggestion when the evidence is weak.
 
-Full uses the same ConvNeXt Small backbone as the prototype. It identified **999 of 1,048** held-out clips and **90.99%** of 35,479 individual screenshots. [Tiny](https://huggingface.co/zekurio/alloy-game-classifier-v1) and [Nano](https://huggingface.co/zekurio/alloy-game-classifier-v1-nano) use the same labels with smaller backbones.
+Full uses the same ConvNeXt Small backbone as the prototype. It identified **999 of 1,048** held-out clips and **90.99%** of 35,479 individual screenshots. [Tiny](https://huggingface.co/elster-works/funkbild-game-classifier-v1) and [Nano](https://huggingface.co/elster-works/funkbild-game-classifier-v1-nano) use the same labels with smaller backbones.
 
-[All three models](https://huggingface.co/collections/zekurio/alloy-game-classifiers-6b210bad4bc1fc17459b0029) · [All games and per-game scores](evaluation/games.csv) · [Benchmark results](evaluation/benchmarks.json) · [Training recipe](evaluation/recipe.json)
+[All three models](https://huggingface.co/collections/elster-works/funkbild-game-classifiers-6b2a9f85add8bd4fbfcaf0d4) · [All games and per-game scores](evaluation/games.csv) · [Benchmark results](evaluation/benchmarks.json) · [Training recipe](evaluation/recipe.json)
 
-## Use it in Alloy
+## Use it in Funkbild
 
-In **Settings → Administration**, set the game suggestion model to `zekurio/alloy-game-classifier-v1-full`. Alloy downloads the three model files on first use. To change the server default, set `ALLOY_ML_MODEL=zekurio/alloy-game-classifier-v1-full`. A saved admin setting takes precedence.
+In **Settings → Administration**, set the game suggestion model to `elster-works/funkbild-game-classifier-v1-full`. Funkbild downloads the three model files on first use. To change the server default, set `FUNKBILD_ML_MODEL=elster-works/funkbild-game-classifier-v1-full`. A saved admin setting takes precedence.
 
 Keep `model.onnx`, `labels.json` and `model_config.json` from the same revision. Match labels across versions by slug. Class indices and embeddings are specific to each model.
 
-For a pinned download, use `zekurio/alloy-game-classifier-v1-full@v1.0` in Alloy.
+For a pinned download, use `elster-works/funkbild-game-classifier-v1-full@v1.0` in Funkbild.
 
 ## Game coverage
 
@@ -88,7 +88,7 @@ V1 lacks separate labels for three games on the Twitch lists (R2 Online, ARK: Su
 
 [Per-game results](evaluation/games.csv) and `labels.json` include `steamgriddb_id` for **700 of 723 games**. That includes all 73 original games and 88 titles without a Steam AppID in this catalog. For example, [League of Legends](https://www.steamgriddb.com/game/1865) has SteamGridDB ID `1865`. We leave the ID blank for uncertain matches and classes that combine games, such as Pokémon Red and Blue.
 
-[Alloy’s current matcher](https://github.com/zekurio/alloy/blob/8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1/server/internal/games/match.go) uses titles and aliases and ignores the new ID field. Every verified SteamGridDB title matches a name or alias under Alloy’s normalization rules. Availability in a user’s catalog and SteamGridDB search results can still affect which game Alloy suggests.
+[Funkbild’s current matcher](https://github.com/elster-works/funkbild/blob/8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1/server/internal/games/match.go) uses titles and aliases and ignores the new ID field. Every verified SteamGridDB title matches a name or alias under Funkbild’s normalization rules. Availability in a user’s catalog and SteamGridDB search results can still affect which game Funkbild suggests.
 
 ## Choosing a v1 model
 
@@ -100,7 +100,7 @@ Each model scored the same 35,479 screenshots and 1,048 real clips. A correct cl
 | Tiny | 90.31% | 993 / 1,048 | 981 | 20 | 30.0 MiB | 1110 ms |
 | Nano | 89.25% | 994 / 1,048 | 977 | 20 | 16.7 MiB | 526 ms |
 
-Full got the most first guesses right. Once Alloy applied each model’s thresholds, Tiny showed 961 correct suggestions, Full showed 959 and Nano showed 957. There was little difference in correct suggestions on these clips. Full’s clearest gains were on individual screenshots and rejection of unsupported games.
+Full got the most first guesses right. Once Funkbild applied each model’s thresholds, Tiny showed 961 correct suggestions, Full showed 959 and Nano showed 957. There was little difference in correct suggestions on these clips. Full’s clearest gains were on individual screenshots and rejection of unsupported games.
 
 The next table shows the change in first-guess accuracy in percentage points, with 95% intervals from resampling games. An interval crossing zero leaves the direction of the difference uncertain.
 
@@ -127,7 +127,7 @@ The last column shows v1 minus the prototype in percentage points. To estimate h
 
 Across the full screenshot test, v1 Full achieved 95.68% top-5 accuracy and 0.9025 macro F1. After applying the confidence and energy thresholds, v1 suggested a game for 33,718 screenshots and got 31,774 right (94.23%). On all 1,048 real clips, v1 made 983 suggestions and got 959 right (97.56%).
 
-On the 1,596 original test images, Full predicted a newly added game 129 times. In a separate check, we ranked just the original 73 labels using the same model scores. That recovered 75 correct answers. This check assumes the game is one of the original 73. Alloy uses the full set of labels.
+On the 1,596 original test images, Full predicted a newly added game 129 times. In a separate check, we ranked just the original 73 labels using the same model scores. That recovered 75 correct answers. This check assumes the game is one of the original 73. Funkbild uses the full set of labels.
 
 The [game list](evaluation/games.csv) gives counts for each game on the original test, the fresh images and the video sample. Empty cells mean that the game or sample was unavailable for that comparison. Scores for games with few examples are less precise.
 
@@ -135,7 +135,7 @@ The [game list](evaluation/games.csv) gives counts for each game on the original
 
 **Real clips.** On the 228 clips covering 68 of the 73 original games, v1 Full made 209 suggestions with 3 mistakes. The prototype made 196 suggestions with 7 mistakes.
 
-We matched playable Medal videos to held-out thumbnails by game, uploader and image content, then sampled frames at 15%, 40%, 65% and 85% of each video. We excluded clips with frames matching training, validation or unknown images. The sample covers 537 games and favors available short clips. The [evaluation report](https://huggingface.co/zekurio/alloy-game-classifier-v1-full/blob/main/evaluation/evaluation_report.json) also contains a separate simulation using unrelated screenshots of each game.
+We matched playable Medal videos to held-out thumbnails by game, uploader and image content, then sampled frames at 15%, 40%, 65% and 85% of each video. We excluded clips with frames matching training, validation or unknown images. The sample covers 537 games and favors available short clips. The [evaluation report](https://huggingface.co/elster-works/funkbild-game-classifier-v1-full/blob/main/evaluation/evaluation_report.json) also contains a separate simulation using unrelated screenshots of each game.
 
 **Unknown games.** V1 supports all 15 games that the prototype used to measure or tune rejection, including Hades and Among Us. The new collection contains 130 images identical to those from that older unknown set. They count only toward the added games. We used a new set of unknown games for v1 and kept the titles used for tuning separate from those used for testing.
 
@@ -143,18 +143,18 @@ We calibrated temperature on validation screenshots and chose both thresholds to
 
 ## Size and speed
 
-The download is 73.0% smaller than the prototype. Full processes 47% more pixels per frame (384×192 versus 224×224) and took longer to run on our CPU. On the same 228 clips of original games, Alloy took a median 2,342 ms per four-frame request for Full and 1,708 ms for the prototype. Times varied substantially on this shared host. The 95th percentiles were 4,095 ms for Full and 3,145 ms for the prototype.
+The download is 73.0% smaller than the prototype. Full processes 47% more pixels per frame (384×192 versus 224×224) and took longer to run on our CPU. On the same 228 clips of original games, Funkbild took a median 2,342 ms per four-frame request for Full and 1,708 ms for the prototype. Times varied substantially on this shared host. The 95th percentiles were 4,095 ms for Full and 3,145 ms for the prototype.
 
 | Metric | Prototype | v1 Full |
 | --- | ---: | ---: |
 | ONNX file | 190.2 MiB | 51.3 MiB |
 | Inference, one frame | 422.4 ms | 589.0 ms |
 | Inference, four frames | 1668.6 ms | 2307.1 ms |
-| Alloy /predict, four frames | 1707.7 ms | 2341.8 ms |
+| Funkbild /predict, four frames | 1707.7 ms | 2341.8 ms |
 | Session initialization | 666.4 ms | 256.0 ms |
 | Warm session memory | 495.4 MiB | 285.5 MiB |
 
-We ran the [prototype weights](https://huggingface.co/zekurio/alloy-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f) and v1 on a Google Colab VM (Intel(R) Xeon(R) CPU @ 2.20GHz) with ONNX Runtime 1.32.0 and two CPU threads. Inference times are medians over 60 warm runs and exclude image decoding. The Alloy row reports the median of 228 requests per model to the [inference service](https://github.com/zekurio/alloy/tree/8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1/machine-learning) in process on the same clips of original games, including decoding and preprocessing. We rotated the model order on each clip. Memory is the median increase in resident memory after four batches of four frames in seven fresh processes. Hardware and runtime versions affect these numbers.
+We ran the [prototype weights](https://huggingface.co/elster-works/funkbild-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f) and v1 on a Google Colab VM (Intel(R) Xeon(R) CPU @ 2.20GHz) with ONNX Runtime 1.32.0 and two CPU threads. Inference times are medians over 60 warm runs and exclude image decoding. The Funkbild row reports the median of 228 requests per model to the [inference service](https://github.com/elster-works/funkbild/tree/8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1/machine-learning) in process on the same clips of original games, including decoding and preprocessing. We rotated the model order on each clip. Memory is the median increase in resident memory after four batches of four frames in seven fresh processes. Hardware and runtime versions affect these numbers.
 
 The ONNX export and compact PyTorch checkpoint agreed on the top choice and the rejection decision for all 35,479 held-out frames. We ran this check on CUDA.
 
@@ -164,7 +164,7 @@ The [release recipe](evaluation/recipe.json) preserves the original training arg
 
 We fine-tuned [convnext_small.fb_in22k_ft_in1k from timm](https://huggingface.co/timm/convnext_small.fb_in22k_ft_in1k/tree/fe6b358aa409414cdb522ae3d43a2c9922f7cc1b) for 18 epochs on a Google Colab NVIDIA A100-SXM4-40GB. We selected epoch 17 on validation accuracy. We trained at 352×192 and chose 384×192 for inference using the validation set. Training used 277,666 screenshots and validation used 35,433. We preserved all original train, validation and test assignments. New uploader groups stayed in one split per game. We rejected duplicate JPEGs and images within six bits of another image’s 64-bit perceptual hash across splits.
 
-The catalog excludes general streams like Just Chatting and desktop utilities like Wallpaper Engine. We used [CLIP](https://huggingface.co/openai/clip-vit-base-patch32/tree/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268) to flag possible non-game content in 278,724 new training images. We visually checked 16,191 candidates and removed 3,611 off-topic images. The validation, test and unknown splits kept their original checksums. Alloy runs the classifier alone.
+The catalog excludes general streams like Just Chatting and desktop utilities like Wallpaper Engine. We used [CLIP](https://huggingface.co/openai/clip-vit-base-patch32/tree/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268) to flag possible non-game content in 278,724 new training images. We visually checked 16,191 candidates and removed 3,611 off-topic images. The validation, test and unknown splits kept their original checksums. Funkbild runs the classifier alone.
 
 We removed the reviewed exclusions before training Full. Its rejection benchmark measures other games. It does not measure rejection of webcams or desktop utilities.
 
@@ -178,7 +178,7 @@ Download the bundle and put a screenshot named `frame.jpg` in the working direct
 
 ```sh
 python -m pip install huggingface_hub onnxruntime numpy pillow
-hf download zekurio/alloy-game-classifier-v1-full --revision v1.0 model.onnx model_config.json labels.json --local-dir alloy-game-v1-full
+hf download elster-works/funkbild-game-classifier-v1-full --revision v1.0 model.onnx model_config.json labels.json --local-dir funkbild-game-v1-full
 ```
 
 Pass one to eight frames from the same clip to `predict`. It averages logits, applies temperature scaling and returns the winning label with its confidence. Either rejection threshold can produce `None`. When `steamgriddb_id` is missing, use the slug to look up the label.
@@ -191,7 +191,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps
 
-root = Path("alloy-game-v1-full")
+root = Path("funkbild-game-v1-full")
 config = json.loads((root / "model_config.json").read_text())
 labels = json.loads((root / "labels.json").read_text())["labels"]
 options = ort.SessionOptions()
@@ -233,4 +233,4 @@ if match is not None:
 
 ## Credits
 
-The adapted model uses the [Apache 2.0 license](LICENSE). See [NOTICE](NOTICE) for attribution and [Alloy ML models](https://github.com/zekurio/alloy-ml-models) for the training code. This release contains no screenshots or videos.
+The adapted model uses the [Apache 2.0 license](LICENSE). See [NOTICE](NOTICE) for attribution and [Funkbild ML models](https://github.com/elster-works/funkbild-ml-models) for the training code. This release contains no screenshots or videos.

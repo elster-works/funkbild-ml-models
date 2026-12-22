@@ -1,4 +1,4 @@
-Alloy Game Classifier v1 Tiny
+Funkbild Game Classifier v1 Tiny
 Copyright (c) 2026 Michael Schwieger
 
 This model adapts timm/convnext_tiny.in12k_ft_in1k, trained by Ross Wightman.

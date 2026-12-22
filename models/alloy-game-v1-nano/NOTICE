@@ -1,4 +1,4 @@
-Alloy Game Classifier v1 Nano
+Funkbild Game Classifier v1 Nano
 Copyright (c) 2026 Michael Schwieger
 
 This model adapts timm/convnext_nano.in12k, trained by Ross Wightman.
