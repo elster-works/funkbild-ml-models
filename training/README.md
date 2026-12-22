@@ -88,7 +88,7 @@ Keep the original dataset under `../data/ml/baseline/dataset/`. The [PoC archive
 
 ```sh
 uv run --locked hf download elster-works/funkbild-game-classifier-poc model.onnx model_config.json labels.json \
-  --revision 82fabd84f71210c449d5c1579b67453e7fbb60d6 \
+  --revision fd8e34345d833d26a06f0280b04eb6fb89dc6c78 \
   --local-dir ../data/ml/baseline/model-cache/game-classification/funkbild-game-poc
 
 uv run --locked funkbild-benchmark \
