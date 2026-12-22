@@ -1,9 +1,9 @@
 {
   "reference": {
-    "repo": "zekurio/alloy-game-classifier-poc",
+    "repo": "elster-works/funkbild-game-classifier-poc",
     "revision": "d3e1d674dc0a7bffe07274c63bd7aaa06519d93f",
-    "comparison_name": "alloy-game-poc",
-    "original_model_name": "alloy-game-v1",
+    "comparison_name": "funkbild-game-poc",
+    "original_model_name": "funkbild-game-v1",
     "archive_revision": "82fabd84f71210c449d5c1579b67453e7fbb60d6"
   },
   "model_sha256": {
@@ -28,7 +28,7 @@
     "method": "Single-frame ONNX Runtime CPU diagnostic on the same removed Twitch stills, separate from training and calibration. Includes reviewed exclusions with the webcam or desktop prompt group scoring at least 3.5 logits higher than gameplay. This targeted sample does not estimate the frequency of false suggestions in uploads.",
     "results": [
       {
-        "model_name": "alloy-game-poc",
+        "model_name": "funkbild-game-poc",
         "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
         "count": 283,
         "rejected": 168,
@@ -48,7 +48,7 @@
         }
       },
       {
-        "model_name": "alloy-game-v1-nano",
+        "model_name": "funkbild-game-v1-nano",
         "onnx_sha256": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a",
         "count": 283,
         "rejected": 141,
@@ -1724,7 +1724,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 1596,
           "games": 73,
@@ -1754,7 +1754,7 @@
           }
         },
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 1596,
           "games": 73,
@@ -1818,7 +1818,7 @@
       "accelerator": "NVIDIA A100-SXM4-40GB",
       "results": [
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 35479,
           "games": 723,
@@ -1845,7 +1845,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 2519,
           "games": 73,
@@ -1859,7 +1859,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 2519,
           "games": 73,
@@ -1904,7 +1904,7 @@
       "accelerator": "NVIDIA A100-SXM4-40GB",
       "results": [
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 31364,
           "games": 650,
@@ -1931,7 +1931,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 228,
           "games": 68,
@@ -1945,7 +1945,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 228,
           "games": 68,
@@ -1987,7 +1987,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 820,
           "games": 469,
@@ -2017,7 +2017,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 1048,
           "games": 537,
@@ -2079,7 +2079,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 2688,
           "games": 30,
@@ -2090,7 +2090,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-nano",
+          "model_name": "funkbild-game-v1-nano",
           "num_classes": 723,
           "count": 2688,
           "games": 30,
@@ -2119,17 +2119,17 @@
     }
   },
   "startup_method": "Median over seven fresh Linux processes with warm filesystem cache. CPUExecutionProvider with 2 intra-op threads. RSS increase from immediately before session creation to after four batches of four standard-normal RGB frames each.",
-  "alloy_service": {
+  "funkbild_service": {
     "runtime_commit": "8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1",
     "onnxruntime": "1.32.0",
     "threads": 2,
     "models": {
-      "alloy-game-poc": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
-      "alloy-game-v1-nano": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a"
+      "funkbild-game-poc": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
+      "funkbild-game-v1-nano": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a"
     },
     "samples": {
       "legacy_1": {
-        "alloy-game-poc": {
+        "funkbild-game-poc": {
           "count": 228,
           "games": 68,
           "correct": 192,
@@ -2140,7 +2140,7 @@
           "median_ms": 120.481,
           "p95_ms": 129.835
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 228,
           "games": 68,
           "correct": 215,
@@ -2159,7 +2159,7 @@
         }
       },
       "legacy_4": {
-        "alloy-game-poc": {
+        "funkbild-game-poc": {
           "count": 228,
           "games": 68,
           "correct": 203,
@@ -2170,7 +2170,7 @@
           "median_ms": 468.08,
           "p95_ms": 479.905
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 228,
           "games": 68,
           "correct": 218,
@@ -2189,7 +2189,7 @@
         }
       },
       "added_4": {
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 820,
           "games": 469,
           "correct": 776,
@@ -2202,7 +2202,7 @@
         }
       },
       "all_4": {
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 1048,
           "games": 537,
           "correct": 994,
@@ -2216,8 +2216,8 @@
       }
     },
     "nano_vs_tiny": {
-      "baseline": "alloy-game-v1",
-      "candidate": "alloy-game-v1-nano",
+      "baseline": "funkbild-game-v1",
+      "candidate": "funkbild-game-v1-nano",
       "metric": "top1",
       "samples": {
         "legacy_4": {

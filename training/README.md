@@ -84,16 +84,16 @@ Weight compression happens before calibration. `--weight-storage int8` stores la
 
 ## Compare exports
 
-Keep the original dataset under `../data/ml/baseline/dataset/`. The [PoC archive](https://huggingface.co/elster-works/funkbild-game-classifier-poc) contains the 73-game export and its evaluation results. Its ONNX file and labels are identical to the [original files](https://huggingface.co/elster-works/funkbild-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f). The original screenshots are separate. To fetch the archived configuration with its original name `alloy-game-poc` and compare both exports on those test frames, run
+Keep the original dataset under `../data/ml/baseline/dataset/`. The [PoC archive](https://huggingface.co/elster-works/funkbild-game-classifier-poc) contains the 73-game export and its evaluation results. Its ONNX file and labels are identical to the [original files](https://huggingface.co/elster-works/funkbild-game-classifier-poc/tree/d3e1d674dc0a7bffe07274c63bd7aaa06519d93f). The original screenshots are separate. To fetch the archived weights under a separate directory name and compare both exports on those test frames, run
 
 ```sh
 uv run --locked hf download elster-works/funkbild-game-classifier-poc model.onnx model_config.json labels.json \
   --revision 82fabd84f71210c449d5c1579b67453e7fbb60d6 \
-  --local-dir ../data/ml/baseline/model-cache/game-classification/alloy-game-poc
+  --local-dir ../data/ml/baseline/model-cache/game-classification/funkbild-game-poc
 
 uv run --locked funkbild-benchmark \
   --data-dir ../data/ml/baseline/dataset \
-  --bundle ../data/ml/baseline/model-cache/game-classification/alloy-game-poc \
+  --bundle ../data/ml/baseline/model-cache/game-classification/funkbild-game-poc \
   --bundle ../data/ml/model-cache/game-classification/funkbild-game-v1 \
   --threads 2 --runs 60 --startup-runs 7 --per-game \
   --output ../data/ml/benchmarks/comparison.json

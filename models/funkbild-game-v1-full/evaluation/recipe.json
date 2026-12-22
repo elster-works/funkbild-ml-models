@@ -1,5 +1,5 @@
 {
-  "model": "alloy-game-v1-full",
+  "model": "funkbild-game-v1-full",
   "checkpoint_sha256": "cb779466cd5427fe820b1f7a19b81f388be790b2e69ae01d25e4bcd1b8079092",
   "training_checkpoint_sha256": "4f5bbc21341d6fe0add3fbfd000b2148a8f9c2cd5a05e2def772ef5c37b6b2e8",
   "catalog_sha256": "7bf30b94b2f9857d0de4d586d7adf1284fad91241c341a29e40e01ebb01d149c",
@@ -15,7 +15,7 @@
   "accelerator": "NVIDIA A100-SXM4-40GB",
   "train_args": {
     "backbone": "convnext_small.fb_in22k_ft_in1k",
-    "model_name": "alloy-game-v2-full",
+    "model_name": "funkbild-game-v2-full",
     "lr": 7.5e-05,
     "drop_path_rate": 0.2,
     "preset": "full",
@@ -566,7 +566,7 @@
       ],
       "settings": {
         "backbone": "convnext_small.fb_in22k_ft_in1k",
-        "model_name": "alloy-game-v2-full",
+        "model_name": "funkbild-game-v2-full",
         "input_size": "352x192",
         "epochs": 18,
         "batch_size": 128,
@@ -1003,7 +1003,7 @@
       ],
       "settings": {
         "backbone": "convnext_tiny.in12k_ft_in1k",
-        "model_name": "alloy-game-v2",
+        "model_name": "funkbild-game-v2",
         "input_size": "320x192",
         "epochs": 18,
         "batch_size": 128,
@@ -1439,7 +1439,7 @@
       ],
       "settings": {
         "backbone": "convnext_nano.in12k",
-        "model_name": "alloy-game-v2",
+        "model_name": "funkbild-game-v2",
         "input_size": "288x192",
         "epochs": 18,
         "batch_size": 128,
@@ -1493,7 +1493,7 @@
   },
   "poc_validation": {
     "original": {
-      "model_name": "alloy-game-poc",
+      "model_name": "funkbild-game-poc",
       "num_classes": 73,
       "onnx_bytes": 199434773,
       "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
@@ -1507,7 +1507,7 @@
       "accepted_correct": 1410
     },
     "fresh": {
-      "model_name": "alloy-game-poc",
+      "model_name": "funkbild-game-poc",
       "num_classes": 73,
       "onnx_bytes": 199434773,
       "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",

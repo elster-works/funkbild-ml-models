@@ -1,5 +1,5 @@
 {
-  "model": "alloy-game-v1",
+  "model": "funkbild-game-v1",
   "checkpoint_sha256": "5828740f024b148349a11a726253cf66a96710cf5cee8d2e8f242323cce0192c",
   "training_checkpoint_sha256": "52942b4fb399ef465460fb9a80919c9d48fa5995aaa19e56b5c07dca9a902291",
   "catalog_sha256": "7bf30b94b2f9857d0de4d586d7adf1284fad91241c341a29e40e01ebb01d149c",
@@ -57,7 +57,7 @@
     "trials_per_class": 25,
     "opset": 18,
     "exporter": "auto",
-    "model_name": "alloy-game-v2"
+    "model_name": "funkbild-game-v2"
   },
   "trained_at": "2026-12-14T17:23:02Z",
   "epoch": 18,
@@ -563,7 +563,7 @@
       ],
       "settings": {
         "backbone": "convnext_tiny.in12k_ft_in1k",
-        "model_name": "alloy-game-v2",
+        "model_name": "funkbild-game-v2",
         "input_size": "320x192",
         "epochs": 18,
         "batch_size": 128,
@@ -999,7 +999,7 @@
       ],
       "settings": {
         "backbone": "convnext_nano.in12k",
-        "model_name": "alloy-game-v2",
+        "model_name": "funkbild-game-v2",
         "input_size": "288x192",
         "epochs": 18,
         "batch_size": 128,
@@ -1053,7 +1053,7 @@
   },
   "poc_validation": {
     "original": {
-      "model_name": "alloy-game-poc",
+      "model_name": "funkbild-game-poc",
       "num_classes": 73,
       "onnx_bytes": 199434773,
       "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
@@ -1067,7 +1067,7 @@
       "accepted_correct": 1410
     },
     "fresh": {
-      "model_name": "alloy-game-poc",
+      "model_name": "funkbild-game-poc",
       "num_classes": 73,
       "onnx_bytes": 199434773,
       "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",

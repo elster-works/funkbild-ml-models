@@ -23,7 +23,7 @@ Tiny uses the model ID `elster-works/funkbild-game-classifier-v1`. On a fresh in
 - **Nano** · `elster-works/funkbild-game-classifier-v1-nano@v1.0`
 - **Full** · `elster-works/funkbild-game-classifier-v1-full@v1.0`
 
-**Upgrading from 73 games** — Funkbild reuses the cached prototype when you select its old ID. The `@v1.0` suffix downloads the release into a separate cache folder, so you can keep both. The [archived PoC](https://huggingface.co/elster-works/funkbild-game-classifier-poc) keeps the original weights. Use `elster-works/funkbild-game-classifier-v1@poc` for the exact original bundle. Former `zekurio/alloy-game-classifier-*` and v2 repository links redirect to their current counterparts.
+**Upgrading from 73 games** — Funkbild reuses the cached prototype when you select its old ID. The `@v1.0` suffix downloads the release into a separate cache folder, so you can keep both. The [archived PoC](https://huggingface.co/elster-works/funkbild-game-classifier-poc) keeps the original weights. Use `elster-works/funkbild-game-classifier-v1@poc` for the exact original bundle. Former v2 repository links redirect to their v1 counterparts.
 
 To make Nano the [Funkbild server default](https://github.com/elster-works/funkbild#game-suggestions), set the following environment variable. A saved admin setting takes precedence.
 

@@ -1,9 +1,9 @@
 {
   "reference": {
-    "repo": "zekurio/alloy-game-classifier-poc",
+    "repo": "elster-works/funkbild-game-classifier-poc",
     "revision": "d3e1d674dc0a7bffe07274c63bd7aaa06519d93f",
-    "comparison_name": "alloy-game-poc",
-    "original_model_name": "alloy-game-v1",
+    "comparison_name": "funkbild-game-poc",
+    "original_model_name": "funkbild-game-v1",
     "archive_revision": "82fabd84f71210c449d5c1579b67453e7fbb60d6"
   },
   "model_sha256": {
@@ -1679,7 +1679,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 1596,
           "games": 73,
@@ -1709,7 +1709,7 @@
           }
         },
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 1596,
           "games": 73,
@@ -1773,7 +1773,7 @@
       "accelerator": "NVIDIA A100-SXM4-40GB",
       "results": [
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 35479,
           "games": 723,
@@ -1800,7 +1800,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 2519,
           "games": 73,
@@ -1814,7 +1814,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 2519,
           "games": 73,
@@ -1859,7 +1859,7 @@
       "accelerator": "NVIDIA A100-SXM4-40GB",
       "results": [
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 31364,
           "games": 650,
@@ -1886,7 +1886,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 228,
           "games": 68,
@@ -1900,7 +1900,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 228,
           "games": 68,
@@ -1942,7 +1942,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 820,
           "games": 469,
@@ -1972,7 +1972,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 1048,
           "games": 537,
@@ -2034,7 +2034,7 @@
       "batch_size": 64,
       "results": [
         {
-          "model_name": "alloy-game-poc",
+          "model_name": "funkbild-game-poc",
           "num_classes": 73,
           "count": 2688,
           "games": 30,
@@ -2045,7 +2045,7 @@
           "onnx_sha256": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77"
         },
         {
-          "model_name": "alloy-game-v1-full",
+          "model_name": "funkbild-game-v1-full",
           "num_classes": 723,
           "count": 2688,
           "games": 30,
@@ -2074,19 +2074,19 @@
     }
   },
   "startup_method": "Median over seven fresh Linux processes with warm filesystem cache. CPUExecutionProvider with 2 intra-op threads. RSS increase from immediately before session creation to after four batches of four standard-normal RGB frames each.",
-  "alloy_service": {
+  "funkbild_service": {
     "runtime_commit": "8c2b44624fa5d7d1ffa0b209833afa0a3a5fc8a1",
     "onnxruntime": "1.32.0",
     "threads": 2,
     "models": {
-      "alloy-game-poc": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
-      "alloy-game-v1": "0ecbe011f1dcaabf9f8213bceb0dd438b2bfaf39da209579fff9c9eacdd29f01",
-      "alloy-game-v1-nano": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a",
-      "alloy-game-v1-full": "5bbb915e529eb2eaa45b9e295fe0c15c8bb29a8638444090eec26fd67f11cd71"
+      "funkbild-game-poc": "22f7e0824f519e85a51b5775eff523126a01fee99d37d173413f37ccf21abc77",
+      "funkbild-game-v1": "0ecbe011f1dcaabf9f8213bceb0dd438b2bfaf39da209579fff9c9eacdd29f01",
+      "funkbild-game-v1-nano": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a",
+      "funkbild-game-v1-full": "5bbb915e529eb2eaa45b9e295fe0c15c8bb29a8638444090eec26fd67f11cd71"
     },
     "samples": {
       "legacy_1": {
-        "alloy-game-poc": {
+        "funkbild-game-poc": {
           "count": 228,
           "games": 68,
           "correct": 192,
@@ -2097,7 +2097,7 @@
           "median_ms": 477.506,
           "p95_ms": 934.659
         },
-        "alloy-game-v1": {
+        "funkbild-game-v1": {
           "count": 228,
           "games": 68,
           "correct": 213,
@@ -2108,7 +2108,7 @@
           "median_ms": 362.719,
           "p95_ms": 723.268
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 228,
           "games": 68,
           "correct": 215,
@@ -2119,7 +2119,7 @@
           "median_ms": 195.279,
           "p95_ms": 368.988
         },
-        "alloy-game-v1-full": {
+        "funkbild-game-v1-full": {
           "count": 228,
           "games": 68,
           "correct": 215,
@@ -2138,7 +2138,7 @@
         }
       },
       "legacy_4": {
-        "alloy-game-poc": {
+        "funkbild-game-poc": {
           "count": 228,
           "games": 68,
           "correct": 203,
@@ -2149,7 +2149,7 @@
           "median_ms": 1707.732,
           "p95_ms": 3145.049
         },
-        "alloy-game-v1": {
+        "funkbild-game-v1": {
           "count": 228,
           "games": 68,
           "correct": 215,
@@ -2160,7 +2160,7 @@
           "median_ms": 1180.514,
           "p95_ms": 2280.115
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 228,
           "games": 68,
           "correct": 218,
@@ -2171,7 +2171,7 @@
           "median_ms": 600.502,
           "p95_ms": 1102.431
         },
-        "alloy-game-v1-full": {
+        "funkbild-game-v1-full": {
           "count": 228,
           "games": 68,
           "correct": 221,
@@ -2190,7 +2190,7 @@
         }
       },
       "added_4": {
-        "alloy-game-v1": {
+        "funkbild-game-v1": {
           "count": 820,
           "games": 469,
           "correct": 778,
@@ -2201,7 +2201,7 @@
           "median_ms": 1179.588,
           "p95_ms": 2254.228
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 820,
           "games": 469,
           "correct": 776,
@@ -2212,7 +2212,7 @@
           "median_ms": 600.036,
           "p95_ms": 1092.213
         },
-        "alloy-game-v1-full": {
+        "funkbild-game-v1-full": {
           "count": 820,
           "games": 469,
           "correct": 778,
@@ -2225,7 +2225,7 @@
         }
       },
       "all_4": {
-        "alloy-game-v1": {
+        "funkbild-game-v1": {
           "count": 1048,
           "games": 537,
           "correct": 993,
@@ -2236,7 +2236,7 @@
           "median_ms": 1179.759,
           "p95_ms": 2260.377
         },
-        "alloy-game-v1-nano": {
+        "funkbild-game-v1-nano": {
           "count": 1048,
           "games": 537,
           "correct": 994,
@@ -2247,7 +2247,7 @@
           "median_ms": 600.141,
           "p95_ms": 1093.259
         },
-        "alloy-game-v1-full": {
+        "funkbild-game-v1-full": {
           "count": 1048,
           "games": 537,
           "correct": 999,
@@ -2261,8 +2261,8 @@
       }
     },
     "full_vs_tiny": {
-      "baseline": "alloy-game-v1",
-      "candidate": "alloy-game-v1-full",
+      "baseline": "funkbild-game-v1",
+      "candidate": "funkbild-game-v1-full",
       "metric": "top1",
       "samples": {
         "legacy_4": {
@@ -2304,8 +2304,8 @@
       }
     },
     "full_vs_nano": {
-      "baseline": "alloy-game-v1-nano",
-      "candidate": "alloy-game-v1-full",
+      "baseline": "funkbild-game-v1-nano",
+      "candidate": "funkbild-game-v1-full",
       "metric": "top1",
       "samples": {
         "legacy_4": {
@@ -2405,12 +2405,12 @@
     "split": "test"
   },
   "full_vs_smaller": {
-    "candidate": "alloy-game-v1-full",
+    "candidate": "funkbild-game-v1-full",
     "split_sha256": "7019e272d3178bfb391fe5a3922ec61fe76a003b9c155434e93b772d5204cd75",
     "provider": "CUDAExecutionProvider",
     "use_tf32": false,
     "comparisons": {
-      "alloy-game-v1": {
+      "funkbild-game-v1": {
         "expanded": {
           "top1_change": 0.006821,
           "top1_change_game_bootstrap_95_low": 0.004458,
@@ -2460,7 +2460,7 @@
           "games_declined": 10
         }
       },
-      "alloy-game-v1-nano": {
+      "funkbild-game-v1-nano": {
         "expanded": {
           "top1_change": 0.017391,
           "top1_change_game_bootstrap_95_low": 0.01474,
@@ -2574,7 +2574,7 @@
     "batch_size": 64,
     "results": [
       {
-        "model_name": "alloy-game-poc",
+        "model_name": "funkbild-game-poc",
         "num_classes": 73,
         "count": 1596,
         "games": 73,
@@ -2604,7 +2604,7 @@
         }
       },
       {
-        "model_name": "alloy-game-v1",
+        "model_name": "funkbild-game-v1",
         "num_classes": 723,
         "count": 1596,
         "games": 73,
@@ -2646,7 +2646,7 @@
         }
       },
       {
-        "model_name": "alloy-game-v1-nano",
+        "model_name": "funkbild-game-v1-nano",
         "num_classes": 723,
         "count": 1596,
         "games": 73,
@@ -2688,7 +2688,7 @@
         }
       },
       {
-        "model_name": "alloy-game-v1-full",
+        "model_name": "funkbild-game-v1-full",
         "num_classes": 723,
         "count": 1596,
         "games": 73,
@@ -2738,13 +2738,13 @@
     "latency_threads": 2
   },
   "original_label_diagnostic": {
-    "method": "Post-hoc ranking diagnostic. After each 723-label export ran, we also ranked only the 73 original games on the same raw scores. This uses knowledge of the evaluation group. Alloy always considers every label. No model selection, threshold changes or retraining used this comparison.",
+    "method": "Post-hoc ranking diagnostic. After each 723-label export ran, we also ranked only the 73 original games on the same raw scores. This uses knowledge of the evaluation group. Funkbild always considers every label. No model selection, threshold changes or retraining used this comparison.",
     "models": {
-      "alloy-game-v1": {
+      "funkbild-game-v1": {
         "onnx_sha256": "0ecbe011f1dcaabf9f8213bceb0dd438b2bfaf39da209579fff9c9eacdd29f01",
         "samples": {
           "comparison": {
-            "model": "alloy-game-v1",
+            "model": "funkbild-game-v1",
             "subset": "comparison",
             "n": 1596,
             "poc": 1428,
@@ -2754,7 +2754,7 @@
             "recovered": 83
           },
           "fresh": {
-            "model": "alloy-game-v1",
+            "model": "funkbild-game-v1",
             "subset": "fresh",
             "n": 2519,
             "poc": 2133,
@@ -2764,7 +2764,7 @@
             "recovered": 80
           },
           "video-legacy": {
-            "model": "alloy-game-v1",
+            "model": "funkbild-game-v1",
             "subset": "video-legacy",
             "n": 228,
             "poc": 203,
@@ -2775,11 +2775,11 @@
           }
         }
       },
-      "alloy-game-v1-nano": {
+      "funkbild-game-v1-nano": {
         "onnx_sha256": "f1bf078575274ccc6c11047cd32f2c7e6ff785e5b2777f49f0d411eea5a26b9a",
         "samples": {
           "comparison": {
-            "model": "alloy-game-v1-nano",
+            "model": "funkbild-game-v1-nano",
             "subset": "comparison",
             "n": 1596,
             "poc": 1428,
@@ -2789,7 +2789,7 @@
             "recovered": 77
           },
           "fresh": {
-            "model": "alloy-game-v1-nano",
+            "model": "funkbild-game-v1-nano",
             "subset": "fresh",
             "n": 2519,
             "poc": 2133,
@@ -2799,7 +2799,7 @@
             "recovered": 108
           },
           "video-legacy": {
-            "model": "alloy-game-v1-nano",
+            "model": "funkbild-game-v1-nano",
             "subset": "video-legacy",
             "n": 228,
             "poc": 203,
@@ -2810,11 +2810,11 @@
           }
         }
       },
-      "alloy-game-v1-full": {
+      "funkbild-game-v1-full": {
         "onnx_sha256": "5bbb915e529eb2eaa45b9e295fe0c15c8bb29a8638444090eec26fd67f11cd71",
         "samples": {
           "comparison": {
-            "model": "alloy-game-v1-full",
+            "model": "funkbild-game-v1-full",
             "subset": "comparison",
             "n": 1596,
             "poc": 1428,
@@ -2824,7 +2824,7 @@
             "recovered": 75
           },
           "fresh": {
-            "model": "alloy-game-v1-full",
+            "model": "funkbild-game-v1-full",
             "subset": "fresh",
             "n": 2519,
             "poc": 2133,
@@ -2834,7 +2834,7 @@
             "recovered": 89
           },
           "video-legacy": {
-            "model": "alloy-game-v1-full",
+            "model": "funkbild-game-v1-full",
             "subset": "video-legacy",
             "n": 228,
             "poc": 203,

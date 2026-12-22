@@ -10,11 +10,6 @@ MODELS = Path(__file__).resolve().parents[2] / "models"
 VARIANTS = ("funkbild-game-v1", "funkbild-game-v1-nano", "funkbild-game-v1-full")
 
 
-def _recorded_model_name(release: Path) -> str:
-    """Map current release directory names to the names recorded in frozen v1 JSON artifacts."""
-    return release.parent.name.replace("funkbild-", "alloy-", 1)
-
-
 @pytest.fixture(params=VARIANTS)
 def release(request: pytest.FixtureRequest) -> Path:
     return MODELS / request.param / "evaluation"
@@ -24,24 +19,22 @@ def test_v1_is_distinct_from_the_archived_prototype(release: Path) -> None:
     report = json.loads((release / "benchmarks.json").read_text())
     reference = report["reference"]
     prototype, current = report["evaluations"]["comparison"]["results"]
-    recorded_name = _recorded_model_name(release)
-    assert reference["repo"] == "zekurio/alloy-game-classifier-poc"
+    assert reference["repo"] == "elster-works/funkbild-game-classifier-poc"
     assert reference["revision"] == "d3e1d674dc0a7bffe07274c63bd7aaa06519d93f"
     assert len(bytes.fromhex(reference["archive_revision"])) == 20
     assert reference["archive_revision"] != reference["revision"]
-    assert reference["original_model_name"] == "alloy-game-v1"
-    assert prototype["model_name"] == reference["comparison_name"] == "alloy-game-poc"
+    assert reference["original_model_name"] == "funkbild-game-v1"
+    assert prototype["model_name"] == reference["comparison_name"] == "funkbild-game-poc"
     assert prototype["num_classes"] == 73
-    assert current["model_name"] == recorded_name
+    assert current["model_name"] == release.parent.name
     assert current["num_classes"] == 723
     assert current["onnx_sha256"] != prototype["onnx_sha256"]
     assert current["onnx_sha256"] == report["model_sha256"]["model.onnx"]
 
     card = (release.parent / "README.md").read_text()
     repo = release.parent.name.replace("funkbild-game-", "elster-works/funkbild-game-classifier-")
-    poc_repo = reference["repo"].replace("zekurio/alloy-game-classifier-", "elster-works/funkbild-game-classifier-")
     assert f"{repo}@v1.0" in card
-    assert f"{poc_repo}/tree/{reference['revision']}" in card
+    assert f"{reference['repo']}/tree/{reference['revision']}" in card
 
 
 def test_releases_share_labels_and_inputs() -> None:
@@ -62,21 +55,21 @@ def test_releases_share_labels_and_inputs() -> None:
                 for field in ("onnx_sha256", "count", "accepted", "correct", "accepted_correct", "rejected"):
                     assert baseline.get(field) == repeated.get(field)
     assert tiny["hardware"] == nano["hardware"]
-    assert tiny["alloy_service"]["nano_vs_tiny"] == nano["alloy_service"]["nano_vs_tiny"]
+    assert tiny["funkbild_service"]["nano_vs_tiny"] == nano["funkbild_service"]["nano_vs_tiny"]
     for first, second, comparison in (
         (tiny, nano, "nano_vs_tiny"),
         (tiny, full, "full_vs_tiny"),
         (nano, full, "full_vs_nano"),
     ):
-        paired = second["alloy_service"][comparison]
+        paired = second["funkbild_service"][comparison]
         # Tiny and Nano each publish only their own and the prototype’s runtime measurements.
         for report, name in ((first, paired["baseline"]), (second, paired["candidate"])):
             expected = report["model_sha256"]["model.onnx"]
-            assert report["alloy_service"]["models"][name] == expected
-            assert full["alloy_service"]["models"][name] == expected
+            assert report["funkbild_service"]["models"][name] == expected
+            assert full["funkbild_service"]["models"][name] == expected
         for subset, result in paired["samples"].items():
-            after = second["alloy_service"]["samples"][subset][paired["candidate"]]
-            before = first["alloy_service"]["samples"][subset][paired["baseline"]]
+            after = second["funkbild_service"]["samples"][subset][paired["candidate"]]
+            before = first["funkbild_service"]["samples"][subset][paired["baseline"]]
             assert after["count"] == before["count"]
             assert after["correct"] == result["both_correct"] + result["candidate_only"]
             assert before["correct"] == result["both_correct"] + result["baseline_only"]
@@ -100,29 +93,26 @@ def test_full_matches_smaller_exports_on_the_same_screenshots() -> None:
     }
     full = reports["funkbild-game-v1-full"]
     pairs = full["full_vs_smaller"]
-    assert pairs["candidate"] == "alloy-game-v1-full"
+    assert pairs["candidate"] == "funkbild-game-v1-full"
     assert pairs["split_sha256"] == full["evaluations"]["expanded"]["split_sha256"]
-    assert set(pairs["comparisons"]) == {"alloy-game-v1", "alloy-game-v1-nano"}
+    assert set(pairs["comparisons"]) == set(VARIANTS[:2])
     for name, changes in pairs["comparisons"].items():
-        local_name = name.replace("alloy-", "funkbild-", 1)
         assert set(changes) == {"expanded", "original", "fresh", "added"}
         for cohort, result in changes.items():
             key = "comparison" if cohort == "original" else cohort
-            first = reports[local_name]["evaluations"][key]["results"][-1]
+            first = reports[name]["evaluations"][key]["results"][-1]
             second = full["evaluations"][key]["results"][-1]
             assert first["count"] == second["count"]
             assert first["correct"] == result["both_correct"] + result["baseline_only"]
             assert second["correct"] == result["both_correct"] + result["candidate_only"]
             assert result["top1_change"] == round((second["correct"] - first["correct"]) / first["count"], 6)
     reranked = full["original_label_diagnostic"]["models"]
-    recorded_variants = tuple(name.replace("funkbild-", "alloy-", 1) for name in VARIANTS)
-    assert set(reranked) == set(recorded_variants)
+    assert set(reranked) == set(VARIANTS)
     for name, info in reranked.items():
-        local_name = name.replace("alloy-", "funkbild-", 1)
-        assert info["onnx_sha256"] == reports[local_name]["model_sha256"]["model.onnx"]
+        assert info["onnx_sha256"] == reports[name]["model_sha256"]["model.onnx"]
         assert set(info["samples"]) == {"comparison", "fresh", "video-legacy"}
         for cohort, ranking in info["samples"].items():
-            baseline, actual = reports[local_name]["evaluations"][cohort]["results"]
+            baseline, actual = reports[name]["evaluations"][cohort]["results"]
             assert ranking["poc"] == baseline["correct"]
             assert ranking["all_classes"] == actual["correct"]
             assert ranking["original_classes_only"] == actual["correct"] + ranking["recovered"]
@@ -130,8 +120,8 @@ def test_full_matches_smaller_exports_on_the_same_screenshots() -> None:
             assert ranking["n"] == actual["count"]
     costs = full["same_session_cpu"]
     assert costs["runs"] == 60 and costs["startup_runs"] == 7
-    assert {row["model_name"]: row["onnx_sha256"] for row in costs["results"]} == full["alloy_service"]["models"]
-    assert set(full["alloy_service"]["models"]) == {"alloy-game-poc", *recorded_variants}
+    assert {row["model_name"]: row["onnx_sha256"] for row in costs["results"]} == full["funkbild_service"]["models"]
+    assert set(full["funkbild_service"]["models"]) == {"funkbild-game-poc", *VARIANTS}
 
 
 def test_release_game_ids_and_chart_scope(release: Path) -> None:
@@ -177,7 +167,7 @@ def test_selected_recipe_matches_validation_trials(release: Path) -> None:
     assert chosen["backbone"] == recipe["train_args"]["backbone"]
     assert chosen["epoch"] == recipe["epoch"]
     assert len(bytes.fromhex(recipe["training_checkpoint_sha256"])) == 32
-    assert recipe["model"] == _recorded_model_name(release)
+    assert recipe["model"] == release.parent.name
     assert recipe["checkpoint_sha256"] == report["test_output_comparison"]["checkpoint_sha256"]
     size = recipe["inference_size"]
     (result,) = [
@@ -224,14 +214,14 @@ def test_runtime_measurements_use_the_published_models(release: Path) -> None:
     hardware = report["hardware"]
     assert hardware["provider"] == "CPUExecutionProvider"
     assert hardware["accuracy_provider"] == "CUDAExecutionProvider" and not hardware["use_tf32"]
-    service = report["alloy_service"]
+    service = report["funkbild_service"]
     assert hardware["runtime_commit"] == service["runtime_commit"]
     assert hardware["threads"] == service["threads"] == 2
     timing = report["evaluations"]["comparison"]
     assert timing["runs"] == 60
     assert timing["onnxruntime"] == hardware["onnxruntime"] == service["onnxruntime"]
     baseline, candidate = timing["results"]
-    assert candidate["model_name"] == _recorded_model_name(release)
+    assert candidate["model_name"] == release.parent.name
     assert 0 < candidate["onnx_bytes"] < baseline["onnx_bytes"]
     for model in (baseline, candidate):
         assert service["models"][model["model_name"]] == model["onnx_sha256"]
